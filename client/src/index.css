@@ -3017,18 +3017,104 @@ tbody tr:hover td {
   }
 }
 
+/* ===== TWO-COLUMN CONFIRM PLACE ORDER MODAL (DESKTOP & MOBILE RESPONSIVE) ===== */
+.confirm-order-modal {
+  width: 95% !important;
+  max-width: 1080px !important;
+  max-height: 92vh !important;
+  display: flex !important;
+  flex-direction: column !important;
+  border-radius: 14px !important;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25) !important;
+  overflow: hidden !important;
+  padding: 20px 24px !important;
+}
+
+.confirm-order-modal .modal-header {
+  margin-bottom: 14px !important;
+  padding-bottom: 10px !important;
+  border-bottom: 1px solid var(--surface-2) !important;
+}
+
+.confirm-order-container {
+  display: flex !important;
+  flex-direction: row !important;
+  gap: 24px !important;
+  padding: 4px 2px 8px 2px !important;
+  overflow-y: auto !important;
+  flex: 1 !important;
+  align-items: flex-start !important;
+}
+
 .confirm-order-left {
-  flex: 1 1 300px;
-  border-right: 1px solid var(--surface-2);
-  padding-right: 24px;
+  flex: 0 0 360px !important;
+  max-width: 380px !important;
+  width: 360px !important;
+  border-right: 1px solid var(--surface-2) !important;
+  padding-right: 20px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  position: sticky !important;
+  top: 0 !important;
 }
 
 .confirm-order-right {
-  flex: 1 1 320px;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  gap: 10px;
+  flex: 1 1 auto !important;
+  min-width: 320px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  min-height: 0 !important;
+  gap: 12px !important;
+}
+
+.slip-preview-card {
+  background: #f8fafc !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 10px !important;
+  padding: 16px !important;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif !important;
+  font-size: 13px !important;
+  box-shadow: inset 0 1px 3px rgba(0,0,0,0.03) !important;
+}
+
+.slip-discount-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 6px 0;
+  font-size: 12px;
+}
+
+.slip-discount-table td {
+  padding: 3px 0;
+}
+
+@media (max-width: 768px) {
+  .confirm-order-modal {
+    width: 96% !important;
+    max-width: 580px !important;
+    max-height: 95vh !important;
+    padding: 16px !important;
+  }
+  .confirm-order-container {
+    flex-direction: column !important;
+    padding: 4px !important;
+    gap: 16px !important;
+  }
+  .confirm-order-left {
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    border-right: none !important;
+    border-bottom: 1px solid var(--surface-2) !important;
+    padding-right: 0 !important;
+    padding-bottom: 16px !important;
+    position: static !important;
+  }
+  .confirm-order-right {
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
 }
 
 /* ===== POS ORDER TYPE SELECTION & TABLE MANAGEMENT ===== */
@@ -3980,25 +4066,25 @@ tbody tr:hover td {
 /* Expenses Dashboard Cards */
 .expense-stat-card {
   background: white;
-  border-radius: 12px;
+  border-radius: 10px;
   border: 1px solid #e2e8f0;
-  padding: 16px 20px;
+  padding: 10px 14px;
   display: flex;
-  align-items: center;
-  gap: 16px;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.04);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  flex-direction: column;
+  justify-content: space-between;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  min-width: 0;
+  position: relative;
 }
 
 .expense-stat-card:hover {
   transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+  box-shadow: 0 4px 10px rgba(0,0,0,0.06);
+  border-color: #cbd5e1;
 }
 
 .expense-stat-icon {
-  width: 46px;
-  height: 46px;
-  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4017,4 +4103,4 @@ tbody tr:hover td {
 
 
 
-
+

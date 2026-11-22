@@ -172,14 +172,34 @@ router.post('/save-daily', isAdmin, async (req, res) => {
       const consumed = Math.max(0, parseFloat(item.consumed_quantity) || 0);
       const wastage = Math.max(0, parseFloat(item.wastage_quantity) || 0);
       const pricePerUnit = Math.max(0, parseFloat(item.price_per_unit) || 0);
+      const available = parseFloat((opening + added).toFixed(3));
 
-      // Verify calculation consistency:
-      // Available = opening + added
-      // Consumed = Available - remaining - wastage
-      // Remaining = Available - consumed - wastage
-      const available = opening + added;
-      const expectedConsumed = Math.max(0, available - remaining - wastage);
-      const expectedRemaining = Math.max(0, available - consumed - wastage);
+      // Strict validation checks
+      if (consumed < 0 || wastage < 0 || remaining < 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: `Quantities cannot be negative for stock item #${stockId}.` });
+      }
+
+      if (consumed > available) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: `Consumed quantity (${consumed}) cannot exceed available stock (${available}) for stock item #${stockId}.` });
+      }
+
+      if (wastage > available) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: `Wastage quantity (${wastage}) cannot exceed available stock (${available}) for stock item #${stockId}.` });
+      }
+
+      if (parseFloat((consumed + wastage).toFixed(3)) > available) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: `Combined consumed (${consumed}) and wastage (${wastage}) exceeds available stock (${available}) for stock item #${stockId}.` });
+      }
+
+      const balanceSum = parseFloat((consumed + wastage + remaining).toFixed(3));
+      if (Math.abs(balanceSum - available) > 0.02) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: `Invalid stock balance for stock item #${stockId}: Consumed (${consumed}) + Wastage (${wastage}) + Remaining (${remaining}) must equal Available Stock (${available}).` });
+      }
 
       // Use the entered consumed and remaining, validating non-negativity
       const prodCost = parseFloat((consumed * pricePerUnit).toFixed(2));

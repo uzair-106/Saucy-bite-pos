@@ -3,7 +3,7 @@ import {
   DollarSign, Plus, Calendar, Search, Filter, RefreshCw, 
   Flame, Zap, Wifi, Layers, Edit2, Trash2, CheckCircle2, 
   AlertCircle, History, X, TrendingUp, Users, ChevronDown, 
-  HelpCircle, Shield, FileText, ArrowUpDown
+  HelpCircle, Shield, FileText, ArrowUpDown, Calculator, Wallet
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import axios from '../api'
@@ -255,120 +255,120 @@ export default function Expenses() {
         </form>
       </div>
 
-      {/* Summary Cards Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: 14, marginBottom: 25 }}>
+      {/* Summary Cards Grid: Compact Single-Row Layout */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8, marginBottom: 20 }}>
         {/* Today Total */}
-        <div className="expense-stat-card">
-          <div className="expense-stat-icon" style={{ background: 'rgba(14, 165, 233, 0.12)', color: '#0ea5e9' }}>
-            <Calendar size={22} />
+        <div className="expense-stat-card" style={{ cursor: 'default' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              Total Today
+            </span>
+            <Calendar size={15} color="#0ea5e9" style={{ flexShrink: 0 }} />
           </div>
-          <div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>Total Expenses Today</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#0ea5e9', marginTop: 2 }}>
-              {CURRENCY}{todayTotalExpenses.toLocaleString()}
-            </div>
+          <div style={{ fontSize: 16, fontWeight: 800, color: '#0ea5e9', lineHeight: 1.2 }}>
+            {CURRENCY}{todayTotalExpenses.toLocaleString()}
           </div>
         </div>
 
         {/* Utility Total */}
         <div className="expense-stat-card" onClick={() => setSelectedCategory('Utility')} style={{ cursor: 'pointer' }}>
-          <div className="expense-stat-icon" style={{ background: 'rgba(234, 179, 8, 0.12)', color: '#eab308' }}>
-            <Zap size={22} />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              Utility Bills
+            </span>
+            <Zap size={15} color="#ca8a04" style={{ flexShrink: 0 }} />
           </div>
-          <div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>Total Utility Expenses</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#ca8a04', marginTop: 2 }}>
-              {CURRENCY}{(categoryTotals.Utility || 0).toLocaleString()}
-            </div>
+          <div style={{ fontSize: 16, fontWeight: 800, color: '#ca8a04', lineHeight: 1.2 }}>
+            {CURRENCY}{(categoryTotals.Utility || 0).toLocaleString()}
           </div>
         </div>
 
         {/* Fuel Total */}
         <div className="expense-stat-card" onClick={() => setSelectedCategory('Fuel')} style={{ cursor: 'pointer' }}>
-          <div className="expense-stat-icon" style={{ background: 'rgba(239, 68, 68, 0.12)', color: '#ef4444' }}>
-            <Flame size={22} />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              Fuel
+            </span>
+            <Flame size={15} color="#ef4444" style={{ flexShrink: 0 }} />
           </div>
-          <div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>Total Fuel Expenses</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#ef4444', marginTop: 2 }}>
-              {CURRENCY}{(categoryTotals.Fuel || 0).toLocaleString()}
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-              Today: {CURRENCY}{fuelSummary.todayTotal.toLocaleString()}
-            </div>
+          <div style={{ fontSize: 16, fontWeight: 800, color: '#ef4444', lineHeight: 1.2 }}>
+            {CURRENCY}{(categoryTotals.Fuel || 0).toLocaleString()}
+          </div>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
+            Today: {CURRENCY}{fuelSummary.todayTotal.toLocaleString()}
           </div>
         </div>
 
         {/* Cylinder Total */}
         <div className="expense-stat-card" onClick={() => setSelectedCategory('Cylinder')} style={{ cursor: 'pointer' }}>
-          <div className="expense-stat-icon" style={{ background: 'rgba(249, 115, 22, 0.12)', color: '#f97316' }}>
-            <Layers size={22} />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              Cylinder
+            </span>
+            <Layers size={15} color="#ea580c" style={{ flexShrink: 0 }} />
           </div>
-          <div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>Total Cylinder Expenses</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#ea580c', marginTop: 2 }}>
-              {CURRENCY}{(categoryTotals.Cylinder || 0).toLocaleString()}
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-              Today: {CURRENCY}{cylinderSummary.todayTotal.toLocaleString()}
-            </div>
+          <div style={{ fontSize: 16, fontWeight: 800, color: '#ea580c', lineHeight: 1.2 }}>
+            {CURRENCY}{(categoryTotals.Cylinder || 0).toLocaleString()}
+          </div>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
+            Today: {CURRENCY}{cylinderSummary.todayTotal.toLocaleString()}
           </div>
         </div>
 
         {/* Salary Total (if enabled) */}
         {settings.enable_salary && (
           <div className="expense-stat-card" onClick={() => setSelectedCategory('Salary')} style={{ cursor: 'pointer' }}>
-            <div className="expense-stat-icon" style={{ background: 'rgba(99, 102, 241, 0.12)', color: '#6366f1' }}>
-              <Users size={22} />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                Salary
+              </span>
+              <Users size={15} color="#6366f1" style={{ flexShrink: 0 }} />
             </div>
-            <div>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>Total Salary Expenses</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: '#6366f1', marginTop: 2 }}>
-                {CURRENCY}{(categoryTotals.Salary || 0).toLocaleString()}
-              </div>
+            <div style={{ fontSize: 16, fontWeight: 800, color: '#6366f1', lineHeight: 1.2 }}>
+              {CURRENCY}{(categoryTotals.Salary || 0).toLocaleString()}
             </div>
           </div>
         )}
 
         {/* Other Expenses */}
         <div className="expense-stat-card" onClick={() => setSelectedCategory('Other')} style={{ cursor: 'pointer' }}>
-          <div className="expense-stat-icon" style={{ background: 'rgba(100, 116, 139, 0.12)', color: '#64748b' }}>
-            <FileText size={22} />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              Other
+            </span>
+            <FileText size={15} color="#64748b" style={{ flexShrink: 0 }} />
           </div>
-          <div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>Total Other Expenses</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#475569', marginTop: 2 }}>
-              {CURRENCY}{(categoryTotals.Other || 0).toLocaleString()}
-            </div>
+          <div style={{ fontSize: 16, fontWeight: 800, color: '#475569', lineHeight: 1.2 }}>
+            {CURRENCY}{(categoryTotals.Other || 0).toLocaleString()}
           </div>
         </div>
 
         {/* Total Production Cost */}
         <div className="expense-stat-card" onClick={() => setSelectedCategory('Production Cost')} style={{ cursor: 'pointer' }}>
-          <div className="expense-stat-icon" style={{ background: 'rgba(16, 185, 129, 0.12)', color: '#10b981' }}>
-            <TrendingUp size={22} />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              Production Cost
+            </span>
+            <TrendingUp size={15} color="#10b981" style={{ flexShrink: 0 }} />
           </div>
-          <div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>Total Production Cost</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#10b981', marginTop: 2 }}>
-              {CURRENCY}{((categoryTotals.ManualProductionCost || 0) + (categoryTotals.AutoProductionCost || 0)).toLocaleString()}
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-              Manual: {CURRENCY}{(categoryTotals.ManualProductionCost || 0).toLocaleString()}
-            </div>
+          <div style={{ fontSize: 16, fontWeight: 800, color: '#10b981', lineHeight: 1.2 }}>
+            {CURRENCY}{((categoryTotals.ManualProductionCost || 0) + (categoryTotals.AutoProductionCost || 0)).toLocaleString()}
+          </div>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
+            Manual: {CURRENCY}{(categoryTotals.ManualProductionCost || 0).toLocaleString()}
           </div>
         </div>
 
-        {/* GRAND TOTAL */}
-        <div className="expense-stat-card" style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)', color: 'white', border: 'none' }}>
-          <div className="expense-stat-icon" style={{ background: 'rgba(255, 255, 255, 0.15)', color: 'white' }}>
-            <DollarSign size={24} />
+        {/* GRAND TOTAL: Clean white card, no colored background, financial Calculator icon at top right */}
+        <div className="expense-stat-card" style={{ border: '1px solid #cbd5e1', borderLeft: '3px solid #0284c7' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
+            <span style={{ fontSize: 11, color: '#0f172a', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              Grand Total
+            </span>
+            <Calculator size={15} color="#0284c7" style={{ flexShrink: 0 }} />
           </div>
-          <div>
-            <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>GRAND TOTAL EXPENSES</div>
-            <div style={{ fontSize: 24, fontWeight: 900, color: '#38bdf8', marginTop: 2 }}>
-              {CURRENCY}{(categoryTotals.GrandTotal || 0).toLocaleString()}
-            </div>
+          <div style={{ fontSize: 17, fontWeight: 900, color: '#0f172a', lineHeight: 1.2 }}>
+            {CURRENCY}{(categoryTotals.GrandTotal || 0).toLocaleString()}
           </div>
         </div>
       </div>

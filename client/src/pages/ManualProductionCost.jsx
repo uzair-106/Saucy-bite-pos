@@ -62,9 +62,10 @@ export default function ManualProductionCost() {
   }, [selectedDate, filterType, activeTab])
 
   // ==========================================
-  // BIDIRECTIONAL INSTANT CALCULATIONS
+  // BIDIRECTIONAL INSTANT CALCULATIONS WITH VALIDATION
   // Consumed = Opening + Added - Remaining - Wastage
   // Remaining = Opening + Added - Consumed - Wastage
+  // Formula: Consumed + Wastage + Remaining == Available Stock
   // ==========================================
   const handleItemFieldChange = (stock_id, field, value) => {
     const rawVal = value === '' ? '' : Math.max(0, parseFloat(value) || 0)
@@ -73,27 +74,48 @@ export default function ManualProductionCost() {
       const nextItems = prev.map(item => {
         if (item.stock_id !== stock_id) return item
 
-        const available = (parseFloat(item.opening_stock) || 0) + (parseFloat(item.added_stock) || 0)
-        let updated = { ...item }
+        const available = parseFloat(((parseFloat(item.opening_stock) || 0) + (parseFloat(item.added_stock) || 0)).toFixed(3))
+        let updated = { ...item, error: null }
 
         if (field === 'remaining_stock') {
           updated.remaining_stock = value === '' ? '' : rawVal
           const remaining = parseFloat(rawVal) || 0
           const wastage = parseFloat(item.wastage_quantity) || 0
-          const computedConsumed = Math.max(0, available - remaining - wastage)
-          updated.consumed_quantity = parseFloat(computedConsumed.toFixed(3))
+
+          if (remaining > available) {
+            updated.error = `Remaining (${remaining}) cannot exceed available stock (${available} ${item.unit})`
+          } else if (parseFloat((remaining + wastage).toFixed(3)) > available) {
+            updated.error = `Remaining (${remaining}) + Wastage (${wastage}) exceeds available stock (${available} ${item.unit})`
+          } else {
+            const computedConsumed = Math.max(0, available - remaining - wastage)
+            updated.consumed_quantity = parseFloat(computedConsumed.toFixed(3))
+          }
         } else if (field === 'consumed_quantity') {
           updated.consumed_quantity = value === '' ? '' : rawVal
           const consumed = parseFloat(rawVal) || 0
           const wastage = parseFloat(item.wastage_quantity) || 0
-          const computedRemaining = Math.max(0, available - consumed - wastage)
-          updated.remaining_stock = parseFloat(computedRemaining.toFixed(3))
+
+          if (consumed > available) {
+            updated.error = `Used/Consumed (${consumed}) cannot exceed available stock (${available} ${item.unit})`
+          } else if (parseFloat((consumed + wastage).toFixed(3)) > available) {
+            updated.error = `Used (${consumed}) + Wastage (${wastage}) exceeds available stock (${available} ${item.unit})`
+          } else {
+            const computedRemaining = Math.max(0, available - consumed - wastage)
+            updated.remaining_stock = parseFloat(computedRemaining.toFixed(3))
+          }
         } else if (field === 'wastage_quantity') {
           updated.wastage_quantity = value === '' ? '' : rawVal
           const wastage = parseFloat(rawVal) || 0
-          const remaining = parseFloat(item.remaining_stock) || 0
-          const computedConsumed = Math.max(0, available - remaining - wastage)
-          updated.consumed_quantity = parseFloat(computedConsumed.toFixed(3))
+          const consumed = parseFloat(item.consumed_quantity) || 0
+
+          if (wastage > available) {
+            updated.error = `Wastage (${wastage}) cannot exceed available stock (${available} ${item.unit})`
+          } else if (parseFloat((consumed + wastage).toFixed(3)) > available) {
+            updated.error = `Used (${consumed}) + Wastage (${wastage}) exceeds available stock (${available} ${item.unit})`
+          } else {
+            const computedRemaining = Math.max(0, available - consumed - wastage)
+            updated.remaining_stock = parseFloat(computedRemaining.toFixed(3))
+          }
         } else if (field === 'price_per_unit') {
           updated.price_per_unit = rawVal
         }
@@ -126,6 +148,33 @@ export default function ManualProductionCost() {
   const handleSaveSheet = async (finalize = false) => {
     if (items.length === 0) {
       return toast.error('No stock items to save.')
+    }
+
+    // Strict validation: Consumed <= Available, Wastage <= Available, Consumed + Wastage <= Available, Consumed + Wastage + Remaining == Available
+    for (const item of items) {
+      const opening = parseFloat(item.opening_stock) || 0
+      const added = parseFloat(item.added_stock) || 0
+      const available = parseFloat((opening + added).toFixed(3))
+      const consumed = parseFloat(item.consumed_quantity) || 0
+      const wastage = parseFloat(item.wastage_quantity) || 0
+      const remaining = parseFloat(item.remaining_stock) || 0
+
+      if (consumed < 0 || wastage < 0 || remaining < 0) {
+        return toast.error(`Negative quantities are not allowed for ${item.name}.`)
+      }
+      if (consumed > available) {
+        return toast.error(`Used/Consumed quantity (${consumed}) for ${item.name} cannot exceed available stock (${available} ${item.unit}).`)
+      }
+      if (wastage > available) {
+        return toast.error(`Wastage quantity (${wastage}) for ${item.name} cannot exceed available stock (${available} ${item.unit}).`)
+      }
+      if (parseFloat((consumed + wastage).toFixed(3)) > available) {
+        return toast.error(`Combined Used (${consumed}) and Wastage (${wastage}) for ${item.name} exceeds available stock (${available} ${item.unit}).`)
+      }
+      const totalSum = parseFloat((consumed + wastage + remaining).toFixed(3))
+      if (Math.abs(totalSum - available) > 0.01) {
+        return toast.error(`Formula mismatch for ${item.name}: Used (${consumed}) + Wastage (${wastage}) + Remaining (${remaining}) must equal Available (${available} ${item.unit}).`)
+      }
     }
 
     if (finalize) {
@@ -218,52 +267,56 @@ export default function ManualProductionCost() {
       {activeTab === 'sheet' && (
         <>
           {/* Summary Stat Cards */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 16, marginBottom: 25 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginBottom: 20 }}>
             <div className="expense-stat-card">
-              <div className="expense-stat-icon" style={{ background: 'rgba(14, 165, 233, 0.12)', color: '#0ea5e9' }}>
-                <Calculator size={24} />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  Total Used Stock Cost
+                </span>
+                <Calculator size={16} color="#0ea5e9" style={{ flexShrink: 0 }} />
               </div>
-              <div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Total Production Cost</div>
-                <div style={{ fontSize: 22, fontWeight: 800, color: '#0ea5e9', marginTop: 2 }}>
-                  {CURRENCY}{summary.totalProductionCost.toLocaleString()}
-                </div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: '#0ea5e9', lineHeight: 1.2 }}>
+                {CURRENCY}{summary.totalProductionCost.toLocaleString()}
               </div>
             </div>
 
             <div className="expense-stat-card">
-              <div className="expense-stat-icon" style={{ background: 'rgba(239, 68, 68, 0.12)', color: '#ef4444' }}>
-                <TrendingDown size={24} />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  Total Wastage Cost
+                </span>
+                <TrendingDown size={16} color="#ef4444" style={{ flexShrink: 0 }} />
               </div>
-              <div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Total Wastage Cost</div>
-                <div style={{ fontSize: 22, fontWeight: 800, color: '#ef4444', marginTop: 2 }}>
-                  {CURRENCY}{summary.totalWastageCost.toLocaleString()}
-                </div>
-              </div>
-            </div>
-
-            <div className="expense-stat-card">
-              <div className="expense-stat-icon" style={{ background: 'rgba(16, 185, 129, 0.12)', color: '#10b981' }}>
-                <DollarSign size={24} />
-              </div>
-              <div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Combined Stock Cost</div>
-                <div style={{ fontSize: 22, fontWeight: 800, color: '#10b981', marginTop: 2 }}>
-                  {CURRENCY}{summary.combinedCost.toLocaleString()}
-                </div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: '#ef4444', lineHeight: 1.2 }}>
+                {CURRENCY}{summary.totalWastageCost.toLocaleString()}
               </div>
             </div>
 
             <div className="expense-stat-card">
-              <div className="expense-stat-icon" style={{ background: summary.isFinalized ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)', color: summary.isFinalized ? '#10b981' : '#f59e0b' }}>
-                {summary.isFinalized ? <CheckCircle2 size={24} /> : <AlertTriangle size={24} />}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  Combined Stock Cost
+                </span>
+                <DollarSign size={16} color="#10b981" style={{ flexShrink: 0 }} />
               </div>
-              <div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Status for {selectedDate}</div>
-                <div style={{ fontSize: 16, fontWeight: 700, color: summary.isFinalized ? '#10b981' : '#f59e0b', marginTop: 2 }}>
-                  {summary.isFinalized ? 'Finalized' : 'Draft / Unfinalized'}
-                </div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: '#10b981', lineHeight: 1.2 }}>
+                {CURRENCY}{summary.combinedCost.toLocaleString()}
+              </div>
+            </div>
+
+            <div className="expense-stat-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  Daily Status ({selectedDate})
+                </span>
+                {summary.isFinalized ? (
+                  <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
+                ) : (
+                  <AlertTriangle size={16} color="#f59e0b" style={{ flexShrink: 0 }} />
+                )}
+              </div>
+              <div style={{ fontSize: 15, fontWeight: 700, color: summary.isFinalized ? '#10b981' : '#f59e0b', lineHeight: 1.2 }}>
+                {summary.isFinalized ? 'Finalized' : 'Draft / Unfinalized'}
               </div>
             </div>
           </div>
@@ -282,23 +335,25 @@ export default function ManualProductionCost() {
                 <button 
                   className={`btn btn-xs ${filterType === 'manual' ? 'btn-primary' : 'btn-secondary'}`}
                   onClick={() => setFilterType('manual')}
+                  title="Show only items with automatic POS deduction disabled"
                 >
-                  Manual Deduction Only
+                  Manual Deduction Only ({items.filter(i => i.enable_auto_deduct === false).length})
                 </button>
                 <button 
                   className={`btn btn-xs ${filterType === 'all' ? 'btn-primary' : 'btn-secondary'}`}
                   onClick={() => setFilterType('all')}
+                  title="Show all inventory items"
                 >
                   All Ingredients
                 </button>
               </div>
             </div>
 
-            {/* Hint bar with calculation formula */}
-            <div style={{ padding: '8px 20px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Info size={14} color="#0ea5e9" />
+            {/* Hint bar with calculation formula & validation rule */}
+            <div style={{ padding: '8px 20px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <Info size={14} color="#0ea5e9" style={{ flexShrink: 0 }} />
               <span>
-                <strong>Formula:</strong> Available = Opening + Added | Consumed = Available − Remaining − Wastage. Editing Remaining Stock automatically calculates Consumed Quantity, and vice-versa.
+                <strong>Formula:</strong> Available Stock = Opening + Added | <strong>Used Stock + Wastage + Remaining Stock must equal Available Stock</strong>.
               </span>
             </div>
 
@@ -312,10 +367,10 @@ export default function ManualProductionCost() {
                     <th>Opening</th>
                     <th>Added Today</th>
                     <th style={{ color: 'var(--primary)' }}>Available</th>
-                    <th style={{ minWidth: 110, background: 'rgba(14, 165, 233, 0.05)' }}>Consumed Qty *</th>
+                    <th style={{ minWidth: 120, background: 'rgba(14, 165, 233, 0.05)' }}>Used Stock (Consumed) *</th>
                     <th style={{ minWidth: 100, background: 'rgba(239, 68, 68, 0.05)' }}>Wastage Qty</th>
                     <th style={{ minWidth: 110, background: 'rgba(16, 185, 129, 0.05)' }}>Remaining Stock *</th>
-                    <th style={{ textAlign: 'right' }}>Production Cost</th>
+                    <th style={{ textAlign: 'right' }}>Used Stock Cost</th>
                     <th style={{ textAlign: 'right' }}>Wastage Cost</th>
                   </tr>
                 </thead>
@@ -325,23 +380,33 @@ export default function ManualProductionCost() {
                   ) : items.length === 0 ? (
                     <tr>
                       <td colSpan={11} style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>
-                        No ingredients found with manual stock deduction. To exclude ingredients from automatic POS deduction, edit the ingredient in Stock Management and uncheck "Automatic Stock Deduction".
+                        No ingredients found under Manual Deduction Only. To add ingredients here, edit an item in Stock Management and uncheck "Automatic Stock Deduction".
                       </td>
                     </tr>
                   ) : (
                     items.map(item => {
                       const available = (parseFloat(item.opening_stock) || 0) + (parseFloat(item.added_stock) || 0)
+                      const hasError = Boolean(item.error)
                       return (
-                        <tr key={item.stock_id}>
+                        <tr key={item.stock_id} style={hasError ? { background: '#fef2f2' } : {}}>
                           <td style={{ fontWeight: 600 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                               {item.name}
-                              {item.enable_auto_deduct === false && (
+                              {item.enable_auto_deduct === false ? (
                                 <span className="badge badge-warning" style={{ fontSize: 10, padding: '1px 5px' }}>
                                   Manual
                                 </span>
+                              ) : (
+                                <span className="badge badge-secondary" style={{ fontSize: 10, padding: '1px 5px' }}>
+                                  Auto
+                                </span>
                               )}
                             </div>
+                            {item.error && (
+                              <div style={{ color: '#dc2626', fontSize: 11, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                <AlertTriangle size={12} color="#dc2626" /> {item.error}
+                              </div>
+                            )}
                           </td>
                           <td><span className="badge badge-info">{item.unit}</span></td>
                           <td style={{ fontWeight: 600 }}>
@@ -357,14 +422,22 @@ export default function ManualProductionCost() {
                             {available.toFixed(3)} {item.unit}
                           </td>
                           
-                          {/* Editable Consumed Quantity */}
+                          {/* Editable Used Stock (Consumed) */}
                           <td style={{ background: 'rgba(14, 165, 233, 0.03)' }}>
                             <input 
                               type="number"
                               step="any"
                               min="0"
+                              max={available}
                               className="form-control"
-                              style={{ width: 100, padding: '4px 8px', fontSize: 13, fontWeight: 700 }}
+                              style={{ 
+                                width: 100, 
+                                padding: '4px 8px', 
+                                fontSize: 13, 
+                                fontWeight: 700,
+                                borderColor: (parseFloat(item.consumed_quantity) || 0) > available ? '#ef4444' : undefined,
+                                background: (parseFloat(item.consumed_quantity) || 0) > available ? '#fef2f2' : undefined
+                              }}
                               value={item.consumed_quantity === 0 && item.remaining_stock === available ? '' : item.consumed_quantity}
                               placeholder="0.00"
                               onChange={e => handleItemFieldChange(item.stock_id, 'consumed_quantity', e.target.value)}
@@ -377,8 +450,15 @@ export default function ManualProductionCost() {
                               type="number"
                               step="any"
                               min="0"
+                              max={available}
                               className="form-control"
-                              style={{ width: 90, padding: '4px 8px', fontSize: 13 }}
+                              style={{ 
+                                width: 90, 
+                                padding: '4px 8px', 
+                                fontSize: 13,
+                                borderColor: (parseFloat(item.wastage_quantity) || 0) > available ? '#ef4444' : undefined,
+                                background: (parseFloat(item.wastage_quantity) || 0) > available ? '#fef2f2' : undefined
+                              }}
                               value={item.wastage_quantity === 0 ? '' : item.wastage_quantity}
                               placeholder="0.00"
                               onChange={e => handleItemFieldChange(item.stock_id, 'wastage_quantity', e.target.value)}
@@ -391,8 +471,17 @@ export default function ManualProductionCost() {
                               type="number"
                               step="any"
                               min="0"
+                              max={available}
                               className="form-control"
-                              style={{ width: 100, padding: '4px 8px', fontSize: 13, fontWeight: 700, color: '#16a34a' }}
+                              style={{ 
+                                width: 100, 
+                                padding: '4px 8px', 
+                                fontSize: 13, 
+                                fontWeight: 700, 
+                                color: '#16a34a',
+                                borderColor: (parseFloat(item.remaining_stock) || 0) > available ? '#ef4444' : undefined,
+                                background: (parseFloat(item.remaining_stock) || 0) > available ? '#fef2f2' : undefined
+                              }}
                               value={item.remaining_stock}
                               placeholder="0.00"
                               onChange={e => handleItemFieldChange(item.stock_id, 'remaining_stock', e.target.value)}

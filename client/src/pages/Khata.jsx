@@ -49,7 +49,8 @@ export default function Khata() {
   const [isRuleModalOpen, setIsRuleModalOpen] = useState(false)
   const [ruleForm, setRuleForm] = useState({
     applies_to: 'entire_order', category_id: '', item_id: '', 
-    discount_percent: '', start_date: '', expiry_date: '', is_active: true
+    discount_type: 'percent', discount_value: '', discount_percent: '', 
+    start_date: '', expiry_date: '', is_active: true
   })
 
   // Package Modal
@@ -59,7 +60,8 @@ export default function Khata() {
     name: '', description: '', rules: [], status: 'Active'
   })
   const [packageRuleInput, setPackageRuleInput] = useState({
-    type: 'entire_order', target_id: '', target_name: 'Entire Order', discount_percent: ''
+    type: 'entire_order', target_id: '', target_name: 'Entire Order', 
+    discount_type: 'percent', discount_value: '', discount_percent: ''
   })
 
   // Multi-assign package modal
@@ -228,14 +230,28 @@ export default function Khata() {
   // ==========================================
   const handleAddDiscountRule = async (e) => {
     e.preventDefault()
-    const pct = parseFloat(ruleForm.discount_percent)
-    if (isNaN(pct) || pct <= 0 || pct > 100) return toast.error('Enter valid percentage between 1 and 100')
+    const isFixed = ruleForm.discount_type === 'fixed'
+    const val = parseFloat(ruleForm.discount_value || ruleForm.discount_percent)
+    if (isNaN(val) || val <= 0) return toast.error('Enter valid discount value greater than 0')
+    if (!isFixed && val > 100) return toast.error('Percentage discount cannot exceed 100%')
+
+    const payload = {
+      ...ruleForm,
+      discount_type: ruleForm.discount_type || 'percent',
+      discount_value: val,
+      discount_percent: isFixed ? 0 : val,
+      fixed_discount: isFixed ? val : 0
+    }
 
     try {
-      await axios.post(`/api/khata/customers/${selectedCustomerId}/discounts`, ruleForm)
+      await axios.post(`/api/khata/customers/${selectedCustomerId}/discounts`, payload)
       toast.success('Discount rule added')
       setIsRuleModalOpen(false)
-      setRuleForm({ applies_to: 'entire_order', category_id: '', item_id: '', discount_percent: '', start_date: '', expiry_date: '', is_active: true })
+      setRuleForm({ 
+        applies_to: 'entire_order', category_id: '', item_id: '', 
+        discount_type: 'percent', discount_value: '', discount_percent: '', 
+        start_date: '', expiry_date: '', is_active: true 
+      })
       await openCustomerDetail(selectedCustomerId)
     } catch (err) {
       toast.error(err?.response?.data?.error || 'Failed to add rule')
@@ -289,8 +305,10 @@ export default function Khata() {
   }
 
   const handleAddRuleToPackage = () => {
-    const pct = parseFloat(packageRuleInput.discount_percent)
-    if (isNaN(pct) || pct <= 0 || pct > 100) return toast.error('Enter valid percent between 1 and 100')
+    const isFixed = packageRuleInput.discount_type === 'fixed'
+    const val = parseFloat(packageRuleInput.discount_value || packageRuleInput.discount_percent)
+    if (isNaN(val) || val <= 0) return toast.error('Enter valid discount value greater than 0')
+    if (!isFixed && val > 100) return toast.error('Percentage cannot exceed 100%')
 
     let targetName = 'Entire Order'
     if (packageRuleInput.type === 'category') {
@@ -305,7 +323,10 @@ export default function Khata() {
       type: packageRuleInput.type,
       target_id: packageRuleInput.target_id || null,
       target_name: targetName,
-      discount_percent: pct
+      discount_type: packageRuleInput.discount_type || 'percent',
+      discount_value: val,
+      discount_percent: isFixed ? 0 : val,
+      fixed_discount: isFixed ? val : 0
     }
 
     setPackageForm(prev => ({
@@ -313,7 +334,10 @@ export default function Khata() {
       rules: [...prev.rules, newRule]
     }))
 
-    setPackageRuleInput({ type: 'entire_order', target_id: '', target_name: 'Entire Order', discount_percent: '' })
+    setPackageRuleInput({ 
+      type: 'entire_order', target_id: '', target_name: 'Entire Order', 
+      discount_type: 'percent', discount_value: '', discount_percent: '' 
+    })
   }
 
   const handleRemoveRuleFromPackage = (index) => {
@@ -600,7 +624,9 @@ export default function Khata() {
                       rules.map((r, i) => (
                         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '4px 0', borderBottom: i < rules.length - 1 ? '1px dashed #e2e8f0' : 'none' }}>
                           <span style={{ fontWeight: 500 }}>{r.target_name || r.type}</span>
-                          <span style={{ fontWeight: 700, color: 'var(--primary)' }}>{r.discount_percent}% OFF</span>
+                          <span style={{ fontWeight: 700, color: r.discount_type === 'fixed' ? '#047857' : 'var(--primary)' }}>
+                            {r.discount_type === 'fixed' ? `${CURRENCY}${parseFloat(r.discount_value || r.fixed_discount || 0).toFixed(2)} OFF` : `${r.discount_percent || r.discount_value}% OFF`}
+                          </span>
                         </div>
                       ))
                     )}
@@ -793,7 +819,7 @@ export default function Khata() {
                       <tr>
                         <th>Rule Applies To</th>
                         <th>Target (Category / Item)</th>
-                        <th>Discount %</th>
+                        <th>Discount</th>
                         <th>Start Date</th>
                         <th>Expiry Date</th>
                         <th>Status</th>
@@ -812,8 +838,18 @@ export default function Khata() {
                             <td>
                               {r.applies_to === 'entire_order' ? 'Entire Order' : (r.category_name || r.item_name || '-')}
                             </td>
-                            <td style={{ fontWeight: 800, color: 'var(--primary)' }}>
-                              {r.discount_percent}%
+                            <td style={{ fontWeight: 800 }}>
+                              {r.discount_type === 'fixed' ? (
+                                <span style={{ color: '#047857', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                  {CURRENCY}{parseFloat(r.discount_value || r.fixed_discount || 0).toFixed(2)}
+                                  <span style={{ fontSize: 10, background: '#d1fae5', color: '#047857', padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>Fixed</span>
+                                </span>
+                              ) : (
+                                <span style={{ color: 'var(--primary)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                  {r.discount_percent || r.discount_value}%
+                                  <span style={{ fontSize: 10, background: '#dbeafe', color: '#1d4ed8', padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>Percent</span>
+                                </span>
+                              )}
                             </td>
                             <td>{r.start_date ? new Date(r.start_date).toLocaleDateString() : 'Immediate'}</td>
                             <td>{r.expiry_date ? new Date(r.expiry_date).toLocaleDateString() : 'No expiry'}</td>
@@ -1136,16 +1172,44 @@ export default function Khata() {
               )}
 
               <div className="form-group" style={{ marginBottom: 12 }}>
-                <label>Discount Percentage (%) *</label>
+                <label style={{ fontSize: 13, fontWeight: 600, display: 'block', marginBottom: 6 }}>Discount Type *</label>
+                <div style={{ display: 'flex', gap: 14 }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13, fontWeight: 500 }}>
+                    <input 
+                      type="radio" 
+                      name="ruleDiscountType" 
+                      value="percent" 
+                      checked={ruleForm.discount_type !== 'fixed'} 
+                      onChange={() => setRuleForm({ ...ruleForm, discount_type: 'percent' })} 
+                    />
+                    Percentage (%)
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13, fontWeight: 500 }}>
+                    <input 
+                      type="radio" 
+                      name="ruleDiscountType" 
+                      value="fixed" 
+                      checked={ruleForm.discount_type === 'fixed'} 
+                      onChange={() => setRuleForm({ ...ruleForm, discount_type: 'fixed' })} 
+                    />
+                    Fixed Amount ({CURRENCY})
+                  </label>
+                </div>
+              </div>
+
+              <div className="form-group" style={{ marginBottom: 12 }}>
+                <label style={{ fontSize: 13, fontWeight: 600 }}>
+                  {ruleForm.discount_type === 'fixed' ? `Discount Amount (${CURRENCY}) *` : 'Discount Percentage (%) *'}
+                </label>
                 <input 
                   type="number"
                   step="any"
-                  min="1"
-                  max="100"
+                  min="0.01"
+                  max={ruleForm.discount_type === 'fixed' ? undefined : "100"}
                   className="form-control"
-                  placeholder="e.g. 10"
-                  value={ruleForm.discount_percent}
-                  onChange={e => setRuleForm({ ...ruleForm, discount_percent: e.target.value })}
+                  placeholder={ruleForm.discount_type === 'fixed' ? 'e.g. 50' : 'e.g. 10'}
+                  value={ruleForm.discount_value || ruleForm.discount_percent}
+                  onChange={e => setRuleForm({ ...ruleForm, discount_value: e.target.value, discount_percent: e.target.value })}
                   required
                 />
               </div>
@@ -1248,15 +1312,25 @@ export default function Khata() {
                     </select>
                   )}
 
+                  <select
+                    className="form-control"
+                    style={{ maxWidth: 120 }}
+                    value={packageRuleInput.discount_type || 'percent'}
+                    onChange={e => setPackageRuleInput({ ...packageRuleInput, discount_type: e.target.value })}
+                  >
+                    <option value="percent">% Percent</option>
+                    <option value="fixed">{CURRENCY} Fixed</option>
+                  </select>
+
                   <input 
                     type="number"
                     step="any"
-                    min="1"
-                    max="100"
+                    min="0.01"
+                    max={packageRuleInput.discount_type === 'fixed' ? undefined : "100"}
                     className="form-control"
-                    placeholder="Discount %"
-                    value={packageRuleInput.discount_percent}
-                    onChange={e => setPackageRuleInput({ ...packageRuleInput, discount_percent: e.target.value })}
+                    placeholder={packageRuleInput.discount_type === 'fixed' ? 'Amount' : 'Percent %'}
+                    value={packageRuleInput.discount_value || packageRuleInput.discount_percent}
+                    onChange={e => setPackageRuleInput({ ...packageRuleInput, discount_value: e.target.value, discount_percent: e.target.value })}
                   />
                 </div>
                 <button type="button" className="btn btn-xs btn-primary" onClick={handleAddRuleToPackage}>
@@ -1272,7 +1346,7 @@ export default function Khata() {
                 ) : (
                   packageForm.rules.map((r, i) => (
                     <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', background: 'white', border: '1px solid #e2e8f0', borderRadius: 6, marginBottom: 4, fontSize: 12 }}>
-                      <span><strong>{r.target_name || r.type}</strong>: {r.discount_percent}% OFF</span>
+                      <span><strong>{r.target_name || r.type}</strong>: {r.discount_type === 'fixed' ? `${CURRENCY}${parseFloat(r.discount_value || r.fixed_discount || 0).toFixed(2)} Flat OFF` : `${r.discount_percent || r.discount_value}% OFF`}</span>
                       <button type="button" className="btn btn-xs btn-danger" onClick={() => handleRemoveRuleFromPackage(i)}>✕</button>
                     </div>
                   ))

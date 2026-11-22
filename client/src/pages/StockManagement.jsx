@@ -26,6 +26,7 @@ export default function StockManagement() {
   const [activeNavTab, setActiveNavTab] = useState('remaining')
   const remainingRef = useRef(null)
   const todayRef = useRef(null)
+  const lowStockRef = useRef(null)
   const wasteRef = useRef(null)
 
   const scrollToSection = (tabKey) => {
@@ -33,6 +34,7 @@ export default function StockManagement() {
     const map = {
       remaining: remainingRef,
       today: todayRef,
+      lowstock: lowStockRef,
       waste: wasteRef
     }
     const targetRef = map[tabKey]
@@ -677,6 +679,18 @@ export default function StockManagement() {
         </button>
         <button 
           type="button"
+          className={`stock-nav-btn ${activeNavTab === 'lowstock' ? 'active' : ''}`}
+          onClick={() => scrollToSection('lowstock')}
+        >
+          <AlertTriangle size={15} color={lowStockItems.length > 0 ? '#dc2626' : undefined} className={lowStockItems.length > 0 ? 'low-stock-pulse' : ''} /> Low Stock ({lowStockItems.length})
+          {lowStockItems.length > 0 && (
+            <span className="badge badge-danger low-stock-pulse" style={{ padding: '2px 6px', fontSize: 10, marginLeft: 4 }}>
+              Alert
+            </span>
+          )}
+        </button>
+        <button 
+          type="button"
           className={`stock-nav-btn ${activeNavTab === 'waste' ? 'active' : ''}`}
           onClick={() => scrollToSection('waste')}
         >
@@ -835,6 +849,108 @@ export default function StockManagement() {
                     </td>
                   </tr>
                 ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* ============================================================== */}
+      {/* 3. LOW STOCK SECTION (Filtered Real-Time View)                 */}
+      {/* ============================================================== */}
+      <div className="card" ref={lowStockRef} style={{ padding: 0, marginTop: 30, border: lowStockItems.length > 0 ? '1px solid rgba(239, 68, 68, 0.35)' : undefined }}>
+        <div style={{ padding: '15px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, background: lowStockItems.length > 0 ? 'rgba(239, 68, 68, 0.05)' : undefined }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <AlertTriangle size={18} color="#dc2626" className={lowStockItems.length > 0 ? 'low-stock-pulse' : ''} />
+            <h3 style={{ fontSize: 16, color: lowStockItems.length > 0 ? '#dc2626' : 'inherit' }}>
+              Low Stock Items ({lowStockItems.length})
+            </h3>
+          </div>
+          {lowStockItems.length > 0 ? (
+            <span className="badge badge-danger low-stock-pulse" style={{ background: '#dc2626', color: 'white', padding: '4px 10px', fontSize: 11, borderRadius: 20 }}>
+              Action Required: {lowStockItems.length} item{lowStockItems.length > 1 ? 's' : ''} below threshold
+            </span>
+          ) : (
+            <span className="badge badge-success" style={{ background: '#16a34a', color: 'white', padding: '4px 10px', fontSize: 11, borderRadius: 20 }}>
+              ✓ All Stock Levels Healthy
+            </span>
+          )}
+        </div>
+
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Item Name</th>
+                <th>Unit</th>
+                <th>Remaining Quantity</th>
+                <th>Min. Threshold</th>
+                <th>Deficit</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {lowStockItems.length === 0 ? (
+                <tr>
+                  <td colSpan={6} style={{ textAlign: 'center', padding: 30, color: 'var(--text-muted)' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                      <span style={{ fontSize: 14, fontWeight: 600, color: '#16a34a' }}>✓ All stock levels are sufficient!</span>
+                      <span style={{ fontSize: 12 }}>No items are currently below their minimum stock threshold.</span>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                lowStockItems.map(item => {
+                  const rem = parseFloat(item.quantity) || 0;
+                  const thresh = parseFloat(item.low_stock_threshold) || 0;
+                  const deficit = Math.max(0, thresh - rem);
+                  return (
+                    <tr key={item.id} style={{ background: 'rgba(239, 68, 68, 0.04)' }}>
+                      <td style={{ fontWeight: 600, color: '#dc2626' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <AlertTriangle size={14} color="#dc2626" className="low-stock-pulse" />
+                          {item.name}
+                        </div>
+                      </td>
+                      <td><span className="badge badge-info">{item.unit}</span></td>
+                      <td style={{ fontWeight: 'bold', color: '#dc2626' }}>
+                        {Number(item.quantity).toFixed(3)} {item.unit}
+                      </td>
+                      <td style={{ color: 'var(--text-muted)' }}>
+                        {Number(item.low_stock_threshold).toFixed(3)} {item.unit}
+                      </td>
+                      <td style={{ fontWeight: 600, color: '#b91c1c' }}>
+                        -{deficit.toFixed(3)} {item.unit}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                          <button 
+                            className="btn btn-sm btn-primary"
+                            style={{ background: '#16a34a', borderColor: '#16a34a', fontSize: 12, padding: '4px 10px' }}
+                            onClick={() => {
+                              setDailyData({
+                                stock_id: item.id,
+                                quantity: deficit > 0 ? deficit.toFixed(2) : '1',
+                                price_per_unit: item.price_per_unit || '',
+                                total_price: ''
+                              });
+                              setIsDailyModalOpen(true);
+                            }}
+                          >
+                            <Plus size={13} /> Add Stock
+                          </button>
+                          <button 
+                            className="btn btn-sm btn-secondary" 
+                            style={{ padding: '4px 8px' }}
+                            onClick={() => handleOpenModal(item)}
+                          >
+                            <Edit2 size={13} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

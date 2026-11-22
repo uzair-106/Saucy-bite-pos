@@ -32,7 +32,8 @@ import {
   Plus,
   Settings as SettingsIcon,
   GripVertical,
-  BookOpen
+  BookOpen,
+  Lock
 } from 'lucide-react'
 import {
   savePendingOrder,
@@ -88,6 +89,7 @@ export default function POS() {
 
   const [paymentMethod, setPaymentMethod] = useState('Cash')
   const [holdPaymentMethod, setHoldPaymentMethod] = useState('Cash')
+  const isKhataActive = (paymentMethod === 'Hold' && holdPaymentMethod === 'Khata') || paymentMethod === 'Khata'
   const [khataCustomers, setKhataCustomers] = useState([])
   const [selectedKhataCustomer, setSelectedKhataCustomer] = useState(null)
   const [khataCustomerSearch, setKhataCustomerSearch] = useState('')
@@ -689,48 +691,53 @@ export default function POS() {
     }
   }, [confirmModal, subtotal, setCustomerInfo, fetchPosSettings])
 
+  useEffect(() => {
+    fetchKhataCustomers()
+  }, [])
+
   const fetchKhataCustomers = async () => {
     try {
       const res = await axios.get('/api/khata/active-customers')
-      setKhataCustomers(res.data || [])
+      setKhataCustomers(Array.isArray(res.data) ? res.data : [])
     } catch (err) {
       console.error('Failed to load active khata customers:', err)
     }
   }
 
   const removeKhataDiscount = () => {
+    const hadKhata = selectedKhataCustomer != null || calculatedDiscountDetails != null
     setSelectedKhataCustomer(null)
     setKhataCustomerSearch('')
-    if (calculatedDiscountDetails) {
+    if (hadKhata) {
       setCalculatedDiscountDetails(null)
       setDiscountMode('percent')
       setDiscountVal('')
       setCustomerInfo(prev => ({
         ...prev,
+        name: '',
+        phone: '',
         discount: ''
       }))
-      toast.info('Khata customer and discount removed.')
+      toast.info('Khata customer and discount cleared.')
     }
   }
 
   const handleSelectKhataCustomer = async (cust) => {
     setSelectedKhataCustomer(cust)
     if (!cust) {
-      if (calculatedDiscountDetails) {
-        setCalculatedDiscountDetails(null)
-        setDiscountMode('percent')
-        setDiscountVal('')
-        setCustomerInfo(prev => ({ ...prev, discount: '' }))
-        toast.info('Khata discount removed.')
-      }
+      setCalculatedDiscountDetails(null)
+      setDiscountMode('percent')
+      setDiscountVal('')
+      setCustomerInfo(prev => ({ ...prev, name: '', phone: '', discount: '' }))
+      toast.info('Khata customer cleared.')
       return
     }
 
     setCustomerInfo(prev => ({
       ...prev,
       name: cust.name,
-      phone: cust.phone,
-      address: cust.address || prev.address
+      phone: cust.phone || '',
+      address: cust.address || prev.address || ''
     }))
 
     try {
@@ -743,13 +750,13 @@ export default function POS() {
         setCalculatedDiscountDetails(res.data)
         setDiscountMode('amount')
         setDiscountVal(res.data.totalDiscount.toString())
-        setCustomerInfo(prev => ({ ...prev, discount: res.data.totalDiscount }))
-        toast.success(`Applied ${res.data.discountMode === 'custom' ? 'Customer Discount' : (res.data.packageName || 'Discount')}: -Rs ${res.data.totalDiscount.toFixed(2)}`)
+        setCustomerInfo(prev => ({ ...prev, discount: res.data.totalDiscount.toString() }))
+        toast.success(`Applied ${res.data.overallDiscountType} Discount: -${CURRENCY}${res.data.totalDiscount.toFixed(2)}`)
       } else {
-        setCalculatedDiscountDetails(null)
-        setDiscountMode('percent')
-        setDiscountVal('')
-        setCustomerInfo(prev => ({ ...prev, discount: '' }))
+        setCalculatedDiscountDetails(res.data || null)
+        setDiscountMode('amount')
+        setDiscountVal('0')
+        setCustomerInfo(prev => ({ ...prev, discount: '0' }))
       }
     } catch (err) {
       console.error('Error calculating khata customer discount:', err)
@@ -762,14 +769,14 @@ export default function POS() {
     return (c.name && c.name.toLowerCase().includes(term)) || (c.phone && c.phone.includes(term))
   })
 
-  // Keep percentage discount updated if subtotal changes while modal is open
+  // Keep percentage discount updated if subtotal changes while modal is open (NON-KHATA ONLY)
   useEffect(() => {
-    if (confirmModal && discountMode === 'percent' && discountVal) {
+    if (confirmModal && !isKhataActive && discountMode === 'percent' && discountVal) {
       const num = parseFloat(discountVal) || 0
       const calculatedAmount = (subtotal * num) / 100
       setCustomerInfo(prev => ({ ...prev, discount: calculatedAmount > 0 ? calculatedAmount.toFixed(2) : '' }))
     }
-  }, [subtotal, discountMode, discountVal, confirmModal, setCustomerInfo])
+  }, [subtotal, discountMode, discountVal, confirmModal, isKhataActive, setCustomerInfo])
 
   const addToCart = useCallback((item, sizeOpt = null) => {
     let cartId = item.id.toString()
@@ -972,6 +979,29 @@ export default function POS() {
 
     const changeNum = Math.max(0, paidNum - totalVal);
 
+    let discountBreakdownHtml = '';
+    const details = customOrderData?.discount_details || calculatedDiscountDetails;
+    if (details?.appliedRules && details.appliedRules.length > 0) {
+      discountBreakdownHtml = `
+        <div class="divider"></div>
+        <div style="font-size: 11px; font-weight: bold; text-align: left; margin: 2px 0;">APPLIED DISCOUNTS (${details.overallDiscountType || 'Khata'})</div>
+        ${details.appliedRules.map(r => `
+          <div class="row" style="font-size: 11px;">
+            <span>${r.description}</span>
+            <span>${r.discountType === 'percent' ? `${r.rateFormatted} (-${CURRENCY}${parseFloat(r.totalAmount || 0).toFixed(2)})` : `-${CURRENCY}${parseFloat(r.totalAmount || 0).toFixed(2)}`}</span>
+          </div>
+        `).join('')}
+        <div class="row" style="font-weight: bold; border-top: 1px dotted #000; padding-top: 2px;">
+          <span>Total Discount</span>
+          <span>-${CURRENCY}${discountValAmt.toFixed(2)}</span>
+        </div>
+      `;
+    } else if (discountValAmt > 0) {
+      discountBreakdownHtml = `
+        <div class="total-row"><span>Discount ${subTotalVal > 0 ? `(${parseFloat(((discountValAmt / subTotalVal) * 100).toFixed(2))}%)` : ''}</span><span>-${CURRENCY}${discountValAmt.toFixed(2)}</span></div>
+      `;
+    }
+
     const itemRows = itemsList.map((item, index) => `
       <div class="row">
         <span class="item-name">${index + 1}. ${item.name || item.item_name}</span>
@@ -1085,7 +1115,7 @@ export default function POS() {
   <div class="divider"></div>
   <div class="total-row"><span>Total Items</span><span>${itemsList.reduce((s, c) => s + c.qty, 0)}</span></div>
   <div class="total-row"><span>Subtotal</span><span>${CURRENCY}${subTotalVal.toFixed(2)}</span></div>
-  ${discountValAmt > 0 ? `<div class="total-row"><span>Discount ${subTotalVal > 0 ? `(${parseFloat(((discountValAmt / subTotalVal) * 100).toFixed(2))}%)` : ''}</span><span>-${CURRENCY}${discountValAmt.toFixed(2)}</span></div>` : ''}
+  ${discountBreakdownHtml}
   <div class="total-row grand"><span>TOTAL</span><span>${CURRENCY}${totalVal.toFixed(2)}</span></div>
   <div class="total-row"><span>Payment</span><span>${paymentLabel}</span></div>
   ${paidNum > 0 ? `
@@ -1916,48 +1946,96 @@ export default function POS() {
       {
         confirmModal && (
           <div className="modal-overlay" onClick={e => { if (e.target.classList.contains('modal-overlay')) setConfirmModal(false) }}>
-            <div className="modal" style={{ maxWidth: 750, width: '90%', maxHeight: '95vh', display: 'flex', flexDirection: 'column' }}>
+            <div className="modal confirm-order-modal">
               <div className="modal-header">
                 <h3>{paymentMethod === 'Hold' ? 'Confirm Place Order' : 'Pay & Settle Order'}</h3>
                 <button className="modal-close" onClick={() => setConfirmModal(false)}>✕</button>
               </div>
-              <div style={{ display: 'flex', gap: 24, padding: 20, flexWrap: 'wrap', overflowY: 'auto' }}>
-                {/* Left Column: Order Summary */}
+              <div className="confirm-order-container">
+                {/* Left Column: Order Summary / Bill Preview */}
                 <div className="confirm-order-left">
-                  <h4 style={{ marginBottom: 16 }}>Receipt Preview</h4>
-                  <div style={{ background: '#f8f9fa', padding: 16, borderRadius: 8, fontFamily: 'Tahoma, Geneva, sans-serif', fontSize: 13 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', marginBottom: 8, borderBottom: '1px solid #ddd', paddingBottom: 4 }}>
-                      <span style={{ flex: 2, transform: 'translateX(-10px)' }}>Item</span>
+                  <h4 style={{ marginBottom: 12, fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, color: 'var(--text-main)' }}>
+                    <ClipboardList size={16} color="var(--primary)" /> Order Slip Preview
+                  </h4>
+                  <div className="slip-preview-card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', marginBottom: 8, borderBottom: '1px solid #cbd5e1', paddingBottom: 4 }}>
+                      <span style={{ flex: 2, transform: 'translateX(-4px)' }}>Item</span>
                       <span style={{ flex: 1, textAlign: 'center' }}>QTY</span>
                       <span style={{ flex: 1, textAlign: 'right' }}>Amount</span>
                     </div>
-                    {cart.map((c, i) => (
-                      <div key={i} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                        <span style={{ flex: 2, paddingRight: 4, wordBreak: 'break-word' }}>{i + 1}. {c.name}</span>
-                        <span style={{ flex: 1, textAlign: 'center' }}>{c.qty}</span>
-                        <span style={{ flex: 1, textAlign: 'right' }}>{(c.price * c.qty).toFixed(2)}</span>
-                      </div>
-                    ))}
-                    <div style={{ borderTop: '1px dashed #ccc', margin: '12px 0' }} />
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <div style={{ maxHeight: '35vh', overflowY: 'auto', marginBottom: 6 }}>
+                      {cart.map((c, i) => (
+                        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 5 }}>
+                          <span style={{ flex: 2, paddingRight: 4, wordBreak: 'break-word', fontWeight: 500 }}>{i + 1}. {c.name}</span>
+                          <span style={{ flex: 1, textAlign: 'center', color: '#475569' }}>{c.qty}</span>
+                          <span style={{ flex: 1, textAlign: 'right', fontWeight: 600 }}>{(c.price * c.qty).toFixed(2)}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div style={{ borderTop: '1px dashed #cbd5e1', margin: '8px 0' }} />
+                    <div style={{ display: 'flex', justifyContent: 'space-between', color: '#475569', fontSize: 12, marginBottom: 2 }}>
                       <span>Total Items</span>
                       <span>{cart.reduce((s, c) => s + c.qty, 0)}</span>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>
                       <span>Subtotal</span>
-                      <span>{subtotal.toFixed(2)}</span>
+                      <span>{CURRENCY}{subtotal.toFixed(2)}</span>
                     </div>
-                    {parseFloat(customerInfo.discount || 0) > 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--red)' }}>
-                        <span>Discount</span>
-                        <span>-{parseFloat(customerInfo.discount).toFixed(2)}</span>
+
+                    {/* Applied Discounts Breakdown Table */}
+                    {isKhataActive && calculatedDiscountDetails?.appliedRules?.length > 0 ? (
+                      <div style={{ margin: '6px 0', padding: '6px 0', borderTop: '1px dashed #cbd5e1', borderBottom: '1px dashed #cbd5e1' }}>
+                        <div style={{ fontSize: 11, fontWeight: 'bold', color: '#166534', marginBottom: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span>Applied Discounts:</span>
+                          <span style={{ background: '#dcfce7', color: '#15803d', padding: '1px 6px', borderRadius: 4, fontSize: 10, textTransform: 'uppercase' }}>
+                            {calculatedDiscountDetails.overallDiscountType}
+                          </span>
+                        </div>
+                        <table className="slip-discount-table">
+                          <tbody>
+                            {calculatedDiscountDetails.appliedRules.map((r, idx) => (
+                              <tr key={idx} style={{ color: '#166534' }}>
+                                <td style={{ fontWeight: 500, paddingRight: 6 }}>{r.description}</td>
+                                <td style={{ textAlign: 'right', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                                  {r.discountType === 'percent' ? `${r.rateFormatted} (-${CURRENCY}${parseFloat(r.totalAmount || 0).toFixed(2)})` : `-${CURRENCY}${parseFloat(r.totalAmount || 0).toFixed(2)}`}
+                                </td>
+                              </tr>
+                            ))}
+                            <tr style={{ fontWeight: 'bold', color: '#dc2626', borderTop: '1px solid #e2e8f0' }}>
+                              <td style={{ paddingTop: 4 }}>Total Discount</td>
+                              <td style={{ textAlign: 'right', paddingTop: 4 }}>
+                                -{CURRENCY}{parseFloat(customerInfo.discount || calculatedDiscountDetails.totalDiscount || 0).toFixed(2)}
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : parseFloat(customerInfo.discount || 0) > 0 ? (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', color: '#dc2626', fontWeight: 600, margin: '4px 0' }}>
+                        <span>Discount {discountMode === 'percent' && discountVal ? `(${discountVal}%)` : ''}</span>
+                        <span>-{CURRENCY}{parseFloat(customerInfo.discount).toFixed(2)}</span>
+                      </div>
+                    ) : null}
+
+                    <div style={{ borderTop: '1px dashed #cbd5e1', margin: '8px 0 6px 0' }} />
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: 16, color: 'var(--text-main)' }}>
+                      <span>Payable Total</span>
+                      <span style={{ color: 'var(--primary)' }}>{CURRENCY}{(total - (parseFloat(customerInfo.discount || 0))).toFixed(2)}</span>
+                    </div>
+
+                    {/* Cash Received & Change Return in slip preview if Cash is selected */}
+                    {((paymentMethod === 'Hold' && holdPaymentMethod === 'Cash') || paymentMethod === 'Cash') && parseFloat(receivedAmount || 0) > 0 && (
+                      <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px dotted #cbd5e1', fontSize: 12 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', color: '#475569' }}>
+                          <span>Cash Received</span>
+                          <span>{CURRENCY}{parseFloat(receivedAmount).toFixed(2)}</span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: (parseFloat(receivedAmount) - (total - (parseFloat(customerInfo.discount) || 0))) >= 0 ? '#16a34a' : '#dc2626' }}>
+                          <span>{(parseFloat(receivedAmount) - (total - (parseFloat(customerInfo.discount) || 0))) >= 0 ? 'Change Return' : 'Due Balance'}</span>
+                          <span>{CURRENCY}{Math.abs(parseFloat(receivedAmount) - (total - (parseFloat(customerInfo.discount) || 0))).toFixed(2)}</span>
+                        </div>
                       </div>
                     )}
-                    <div style={{ borderTop: '1px dashed #ccc', margin: '12px 0' }} />
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: 16 }}>
-                      <span>Total</span>
-                      <span>{(total - (parseFloat(customerInfo.discount || 0))).toFixed(2)}</span>
-                    </div>
                   </div>
                 </div>
 
@@ -1986,8 +2064,20 @@ export default function POS() {
                         {/* Row 1: Customer Name & Phone */}
                         <div style={{ display: 'flex', gap: 10 }}>
                           <div style={{ flex: 1 }}>
-                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Customer Name</label>
-                            <input autoFocus className="form-control" placeholder="Customer Name" value={customerInfo.name} onChange={e => setCustomerInfo({ ...customerInfo, name: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: isKhataActive ? '#166534' : 'var(--text-secondary)', fontWeight: isKhataActive ? 'bold' : 'normal' }}>
+                              Customer Name {isKhataActive && <span style={{ color: '#16a34a' }}>* (Khata Account)</span>}
+                            </label>
+                            {isKhataActive ? (
+                              <input 
+                                className="form-control" 
+                                readOnly 
+                                disabled 
+                                value={selectedKhataCustomer ? `${selectedKhataCustomer.name} (Khata)` : 'Select Khata Customer below'} 
+                                style={{ padding: '6px 10px', fontSize: 13, background: '#f0fdf4', borderColor: '#86efac', color: '#166534', fontWeight: 600 }} 
+                              />
+                            ) : (
+                              <input autoFocus className="form-control" placeholder="Customer Name" value={customerInfo.name} onChange={e => setCustomerInfo({ ...customerInfo, name: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                            )}
                           </div>
                           <div style={{ flex: 1 }}>
                             <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Phone</label>
@@ -2021,8 +2111,20 @@ export default function POS() {
                         {/* Row 1: Customer Name & Phone */}
                         <div style={{ display: 'flex', gap: 10 }}>
                           <div style={{ flex: 1 }}>
-                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Customer Name</label>
-                            <input autoFocus className="form-control" placeholder="Customer Name" value={customerInfo.name} onChange={e => setCustomerInfo({ ...customerInfo, name: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: isKhataActive ? '#166534' : 'var(--text-secondary)', fontWeight: isKhataActive ? 'bold' : 'normal' }}>
+                              Customer Name {isKhataActive && <span style={{ color: '#16a34a' }}>* (Khata Account)</span>}
+                            </label>
+                            {isKhataActive ? (
+                              <input 
+                                className="form-control" 
+                                readOnly 
+                                disabled 
+                                value={selectedKhataCustomer ? `${selectedKhataCustomer.name} (Khata)` : 'Select Khata Customer below'} 
+                                style={{ padding: '6px 10px', fontSize: 13, background: '#f0fdf4', borderColor: '#86efac', color: '#166534', fontWeight: 600 }} 
+                              />
+                            ) : (
+                              <input autoFocus className="form-control" placeholder="Customer Name" value={customerInfo.name} onChange={e => setCustomerInfo({ ...customerInfo, name: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                            )}
                           </div>
                           <div style={{ flex: 1 }}>
                             <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Phone</label>
@@ -2045,8 +2147,20 @@ export default function POS() {
                         {/* Dine-in Row 1: Customer Name & Table Number */}
                         <div style={{ display: 'flex', gap: 10 }}>
                           <div style={{ flex: 1 }}>
-                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Customer Name</label>
-                            <input autoFocus className="form-control" placeholder="Customer Name" value={customerInfo.name} onChange={e => setCustomerInfo({ ...customerInfo, name: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: isKhataActive ? '#166534' : 'var(--text-secondary)', fontWeight: isKhataActive ? 'bold' : 'normal' }}>
+                              Customer Name {isKhataActive && <span style={{ color: '#16a34a' }}>* (Khata Account)</span>}
+                            </label>
+                            {isKhataActive ? (
+                              <input 
+                                className="form-control" 
+                                readOnly 
+                                disabled 
+                                value={selectedKhataCustomer ? `${selectedKhataCustomer.name} (Khata)` : 'Select Khata Customer below'} 
+                                style={{ padding: '6px 10px', fontSize: 13, background: '#f0fdf4', borderColor: '#86efac', color: '#166534', fontWeight: 600 }} 
+                              />
+                            ) : (
+                              <input autoFocus className="form-control" placeholder="Customer Name" value={customerInfo.name} onChange={e => setCustomerInfo({ ...customerInfo, name: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                            )}
                           </div>
                           <div style={{ flex: 1 }}>
                             <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Table Number</label>
@@ -2080,63 +2194,93 @@ export default function POS() {
                     {(() => {
                       const userRole = user?.role?.toLowerCase();
                       const isAdminOrDev = userRole === 'admin' || userRole === 'developer';
-                      const isDiscountEditable = isAdminOrDev || posSettings?.allowDiscountEdit !== false;
+                      const isDiscountEditable = !isKhataActive && (isAdminOrDev || posSettings?.allowDiscountEdit !== false);
 
                       return (
                         <div style={{ display: 'flex', gap: 10 }}>
                           <div style={{ flex: 1 }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
-                              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                                Discount {discountMode === 'percent' ? '(%)' : `(${CURRENCY})`}
-                              </label>
-                              <div style={{ display: 'flex', gap: 2 }}>
-                                <button
-                                  type="button"
-                                  disabled={!isDiscountEditable}
-                                  className={`btn btn-xs ${discountMode === 'percent' ? 'btn-primary' : 'btn-secondary'}`}
-                                  style={{ padding: '0 5px', fontSize: 10, borderRadius: '4px 0 0 4px', cursor: !isDiscountEditable ? 'not-allowed' : 'pointer', opacity: !isDiscountEditable ? 0.6 : 1 }}
-                                  onClick={() => {
-                                    if (isDiscountEditable) {
-                                      setDiscountMode('percent')
-                                      handleDiscountChange(discountVal, 'percent')
-                                    }
-                                  }}
-                                >
-                                  %
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={!isDiscountEditable}
-                                  className={`btn btn-xs ${discountMode === 'amount' ? 'btn-primary' : 'btn-secondary'}`}
-                                  style={{ padding: '0 5px', fontSize: 10, borderRadius: '0 4px 4px 0', cursor: !isDiscountEditable ? 'not-allowed' : 'pointer', opacity: !isDiscountEditable ? 0.6 : 1 }}
-                                  onClick={() => {
-                                    if (isDiscountEditable) {
-                                      setDiscountMode('amount')
-                                      handleDiscountChange(discountVal, 'amount')
-                                    }
-                                  }}
-                                >
-                                  {CURRENCY}
-                                </button>
+                            {isKhataActive ? (
+                              <div>
+                                <label style={{ fontSize: 12, color: '#166534', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: 4, marginBottom: 2 }}>
+                                  <Lock size={12} color="#166534" /> Khata Discount (Locked)
+                                </label>
+                                <div style={{ 
+                                  padding: '6px 10px', 
+                                  fontSize: 13, 
+                                  fontWeight: 600, 
+                                  background: '#f0fdf4', 
+                                  border: '1px solid #86efac', 
+                                  borderRadius: 6, 
+                                  color: '#15803d',
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center'
+                                }}>
+                                  <span>-{CURRENCY}{parseFloat(customerInfo.discount || calculatedDiscountDetails?.totalDiscount || 0).toFixed(2)}</span>
+                                  <span style={{ fontSize: 10, background: '#dcfce7', padding: '1px 6px', borderRadius: 4, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 700 }}>
+                                    {calculatedDiscountDetails?.overallDiscountType || 'Rule-Based'}
+                                  </span>
+                                </div>
+                                <div style={{ fontSize: 10, color: '#16a34a', marginTop: 2, display: 'flex', alignItems: 'center', gap: 3 }}>
+                                  <Lock size={10} /> Auto-calculated from customer discount rules
+                                </div>
                               </div>
-                            </div>
-                            <input 
-                              className="form-control" 
-                              type="number" 
-                              step="any" 
-                              disabled={!isDiscountEditable}
-                              readOnly={!isDiscountEditable}
-                              placeholder={discountMode === 'percent' ? 'e.g. 10' : '0.00'} 
-                              value={discountVal} 
-                              onChange={e => isDiscountEditable && handleDiscountChange(e.target.value, discountMode)} 
-                              style={{ 
-                                padding: '6px 10px', 
-                                fontSize: 13,
-                                backgroundColor: !isDiscountEditable ? '#f1f3f5' : 'inherit',
-                                cursor: !isDiscountEditable ? 'not-allowed' : 'text'
-                              }}
-                              title={!isDiscountEditable ? "Discount field is locked by Admin" : ""}
-                            />
+                            ) : (
+                              <>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+                                  <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                                    Discount {discountMode === 'percent' ? '(%)' : `(${CURRENCY})`}
+                                  </label>
+                                  <div style={{ display: 'flex', gap: 2 }}>
+                                    <button
+                                      type="button"
+                                      disabled={!isDiscountEditable}
+                                      className={`btn btn-xs ${discountMode === 'percent' ? 'btn-primary' : 'btn-secondary'}`}
+                                      style={{ padding: '0 5px', fontSize: 10, borderRadius: '4px 0 0 4px', cursor: !isDiscountEditable ? 'not-allowed' : 'pointer', opacity: !isDiscountEditable ? 0.6 : 1 }}
+                                      onClick={() => {
+                                        if (isDiscountEditable) {
+                                          setDiscountMode('percent')
+                                          handleDiscountChange(discountVal, 'percent')
+                                        }
+                                      }}
+                                    >
+                                      %
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={!isDiscountEditable}
+                                      className={`btn btn-xs ${discountMode === 'amount' ? 'btn-primary' : 'btn-secondary'}`}
+                                      style={{ padding: '0 5px', fontSize: 10, borderRadius: '0 4px 4px 0', cursor: !isDiscountEditable ? 'not-allowed' : 'pointer', opacity: !isDiscountEditable ? 0.6 : 1 }}
+                                      onClick={() => {
+                                        if (isDiscountEditable) {
+                                          setDiscountMode('amount')
+                                          handleDiscountChange(discountVal, 'amount')
+                                        }
+                                      }}
+                                    >
+                                      {CURRENCY}
+                                    </button>
+                                  </div>
+                                </div>
+                                <input 
+                                  className="form-control" 
+                                  type="number" 
+                                  step="any" 
+                                  disabled={!isDiscountEditable}
+                                  readOnly={!isDiscountEditable}
+                                  placeholder={discountMode === 'percent' ? 'e.g. 10' : '0.00'} 
+                                  value={discountVal} 
+                                  onChange={e => isDiscountEditable && handleDiscountChange(e.target.value, discountMode)} 
+                                  style={{ 
+                                    padding: '6px 10px', 
+                                    fontSize: 13, 
+                                    backgroundColor: !isDiscountEditable ? '#f1f3f5' : 'inherit',
+                                    cursor: !isDiscountEditable ? 'not-allowed' : 'text'
+                                  }}
+                                  title={!isDiscountEditable ? "Discount field is locked by Admin" : ""}
+                                />
+                              </>
+                            )}
                           </div>
 
                           <div style={{ flex: 1 }}>
@@ -2272,9 +2416,9 @@ export default function POS() {
                         </div>
 
                         {selectedKhataCustomer ? (
-                          <div style={{ fontSize: 11, color: '#166534', background: '#ffffff', padding: '6px 8px', borderRadius: 6, border: '1px solid #bbf7d0' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                              <div><strong>Linked Account:</strong> {selectedKhataCustomer.name} ({selectedKhataCustomer.phone})</div>
+                          <div style={{ fontSize: 11, color: '#166534', background: '#ffffff', padding: '8px 10px', borderRadius: 6, border: '1px solid #bbf7d0' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #dcfce7', paddingBottom: 4 }}>
+                              <div><strong>Linked Account:</strong> {selectedKhataCustomer.name} {selectedKhataCustomer.phone ? `(${selectedKhataCustomer.phone})` : ''}</div>
                               <button 
                                 type="button" 
                                 className="btn btn-xs btn-secondary" 
@@ -2285,8 +2429,43 @@ export default function POS() {
                               </button>
                             </div>
                             {calculatedDiscountDetails && (
-                              <div style={{ marginTop: 2, color: '#047857', fontWeight: 600 }}>
-                                <strong>Discount:</strong> {calculatedDiscountDetails.rule_name || calculatedDiscountDetails.packageName || 'Khata Discount'} (-{CURRENCY}{parseFloat(calculatedDiscountDetails.totalDiscount || 0).toFixed(2)})
+                              <div style={{ marginTop: 6 }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                                  <span style={{ fontWeight: 700, color: '#047857' }}>
+                                    Discount: {calculatedDiscountDetails.rule_name || calculatedDiscountDetails.packageName || 'Khata Discount'}
+                                  </span>
+                                  <span style={{ 
+                                    padding: '2px 6px', 
+                                    borderRadius: 4, 
+                                    fontSize: 10, 
+                                    fontWeight: 700, 
+                                    color: calculatedDiscountDetails.overallDiscountType === 'Both' ? '#6b21a8' : calculatedDiscountDetails.overallDiscountType === 'Fixed Amount' ? '#047857' : '#1d4ed8',
+                                    background: calculatedDiscountDetails.overallDiscountType === 'Both' ? '#f3e8ff' : calculatedDiscountDetails.overallDiscountType === 'Fixed Amount' ? '#d1fae5' : '#dbeafe'
+                                  }}>
+                                    {calculatedDiscountDetails.overallDiscountType}
+                                  </span>
+                                </div>
+
+                                {calculatedDiscountDetails.appliedRules?.length > 0 ? (
+                                  <div style={{ fontSize: 11, background: '#f8fafc', padding: '6px 8px', borderRadius: 4, border: '1px solid #e2e8f0' }}>
+                                    {calculatedDiscountDetails.appliedRules.map((rule, rIdx) => (
+                                      <div key={rIdx} style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
+                                        <span style={{ color: '#334155' }}>• {rule.description}</span>
+                                        <span style={{ fontWeight: 600, color: '#047857' }}>
+                                          {rule.discountType === 'percent' ? `${rule.rateFormatted} (-${CURRENCY}${parseFloat(rule.totalAmount || 0).toFixed(2)})` : `-${CURRENCY}${parseFloat(rule.totalAmount || 0).toFixed(2)}`}
+                                        </span>
+                                      </div>
+                                    ))}
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed #cbd5e1', marginTop: 4, paddingTop: 3, fontWeight: 700, color: '#dc2626' }}>
+                                      <span>Total Discount:</span>
+                                      <span>-{CURRENCY}{parseFloat(customerInfo.discount || calculatedDiscountDetails.totalDiscount || 0).toFixed(2)}</span>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div style={{ color: '#047857', fontWeight: 600 }}>
+                                    Total Discount: -{CURRENCY}{parseFloat(calculatedDiscountDetails.totalDiscount || 0).toFixed(2)}
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>

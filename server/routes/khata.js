@@ -55,7 +55,7 @@ router.get('/active-customers', async (req, res) => {
              c.discount_mode, c.discount_package_id, p.name as package_name
       FROM khata_customers c
       LEFT JOIN discount_packages p ON c.discount_package_id = p.id
-      WHERE c.status = 'Active'
+      WHERE LOWER(COALESCE(c.status, 'active')) = 'active'
       ORDER BY c.name ASC
     `);
     res.json(result.rows);
@@ -533,31 +533,40 @@ router.post('/packages/:id/assign', isAdmin, async (req, res) => {
 // POST add customer discount rule
 router.post('/customers/:id/discounts', isAdmin, async (req, res) => {
   const { id } = req.params;
-  const { applies_to, category_id, item_id, discount_percent, start_date, expiry_date, is_active = true } = req.body;
+  const { applies_to, category_id, item_id, discount_type = 'percent', discount_value, discount_percent, fixed_discount, start_date, expiry_date, is_active = true } = req.body;
 
   const validApplies = ['entire_order', 'category', 'item'];
   if (!validApplies.includes(applies_to)) {
     return res.status(400).json({ error: `applies_to must be one of: ${validApplies.join(', ')}` });
   }
 
-  const pct = parseFloat(discount_percent);
-  if (isNaN(pct) || pct < 0 || pct > 100) {
-    return res.status(400).json({ error: 'Discount percent must be between 0 and 100.' });
+  const dType = discount_type === 'fixed' ? 'fixed' : 'percent';
+  const rawVal = discount_value !== undefined && discount_value !== '' ? discount_value : (dType === 'fixed' ? fixed_discount : discount_percent);
+  const val = parseFloat(rawVal);
+  if (isNaN(val) || val <= 0) {
+    return res.status(400).json({ error: 'Please enter a valid positive discount amount.' });
+  }
+  if (dType === 'percent' && val > 100) {
+    return res.status(400).json({ error: 'Discount percent must be between 1 and 100.' });
   }
 
   try {
     const result = await pool.query(`
       INSERT INTO khata_customer_discounts (
-        customer_id, applies_to, category_id, item_id, discount_percent, start_date, expiry_date, is_active
+        customer_id, applies_to, category_id, item_id, discount_type, discount_value, 
+        discount_percent, fixed_discount, start_date, expiry_date, is_active
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
       RETURNING *
     `, [
       id,
       applies_to,
       applies_to === 'category' ? category_id : null,
       applies_to === 'item' ? item_id : null,
-      pct,
+      dType,
+      val,
+      dType === 'percent' ? val : 0,
+      dType === 'fixed' ? val : 0,
       start_date || null,
       expiry_date || null,
       is_active !== undefined ? is_active : true
@@ -572,7 +581,11 @@ router.post('/customers/:id/discounts', isAdmin, async (req, res) => {
 // PUT update customer discount rule
 router.put('/customers/:id/discounts/:ruleId', isAdmin, async (req, res) => {
   const { id, ruleId } = req.params;
-  const { applies_to, category_id, item_id, discount_percent, start_date, expiry_date, is_active } = req.body;
+  const { applies_to, category_id, item_id, discount_type, discount_value, discount_percent, fixed_discount, start_date, expiry_date, is_active } = req.body;
+
+  const dType = discount_type === 'fixed' ? 'fixed' : (discount_type === 'percent' ? 'percent' : undefined);
+  const rawVal = discount_value !== undefined && discount_value !== '' ? discount_value : (dType === 'fixed' ? fixed_discount : discount_percent);
+  const val = rawVal !== undefined ? parseFloat(rawVal) : undefined;
 
   try {
     const result = await pool.query(`
@@ -580,17 +593,21 @@ router.put('/customers/:id/discounts/:ruleId', isAdmin, async (req, res) => {
       SET applies_to = COALESCE($1, applies_to),
           category_id = $2,
           item_id = $3,
-          discount_percent = COALESCE($4, discount_percent),
-          start_date = $5,
-          expiry_date = $6,
-          is_active = COALESCE($7, is_active)
-      WHERE id = $8 AND customer_id = $9
+          discount_type = COALESCE($4, discount_type),
+          discount_value = COALESCE($5, discount_value),
+          discount_percent = CASE WHEN $4 = 'percent' OR ($4 IS NULL AND discount_type = 'percent') THEN COALESCE($5, discount_percent) ELSE 0 END,
+          fixed_discount = CASE WHEN $4 = 'fixed' OR ($4 IS NULL AND discount_type = 'fixed') THEN COALESCE($5, fixed_discount) ELSE 0 END,
+          start_date = $6,
+          expiry_date = $7,
+          is_active = COALESCE($8, is_active)
+      WHERE id = $9 AND customer_id = $10
       RETURNING *
     `, [
       applies_to,
       category_id || null,
       item_id || null,
-      discount_percent !== undefined ? parseFloat(discount_percent) : null,
+      dType,
+      val,
       start_date,
       expiry_date,
       is_active,
@@ -629,19 +646,27 @@ router.delete('/customers/:id/discounts/:ruleId', isAdmin, async (req, res) => {
 router.post('/calculate-discount', async (req, res) => {
   const { customer_id, items = [] } = req.body;
 
+  const rawSubtotal = parseFloat(items.reduce((s, i) => s + (parseFloat(i.price || 0) * parseFloat(i.qty || 1)), 0).toFixed(2));
+
   if (!customer_id) {
     return res.json({
+      success: true,
       discountMode: 'none',
       totalDiscount: 0,
+      subtotal: rawSubtotal,
+      finalTotal: rawSubtotal,
+      overallDiscountType: 'None',
+      appliedRules: [],
       itemDiscounts: items.map(it => ({
         id: it.id,
         name: it.name,
         qty: it.qty,
         unitPrice: it.price,
-        originalTotal: it.price * it.qty,
+        originalTotal: parseFloat((it.price * it.qty).toFixed(2)),
+        discountType: 'none',
         discountPercent: 0,
         discountAmount: 0,
-        finalPrice: it.price * it.qty,
+        finalPrice: parseFloat((it.price * it.qty).toFixed(2)),
         ruleApplied: 'No Customer'
       }))
     });
@@ -649,7 +674,7 @@ router.post('/calculate-discount', async (req, res) => {
 
   try {
     const custRes = await pool.query(`
-      SELECT c.*, p.rules as package_rules, p.status as package_status
+      SELECT c.*, p.name as package_name, p.rules as package_rules, p.status as package_status
       FROM khata_customers c
       LEFT JOIN discount_packages p ON c.discount_package_id = p.id
       WHERE c.id = $1
@@ -663,120 +688,185 @@ router.post('/calculate-discount', async (req, res) => {
     const discountMode = customer.discount_mode || 'none'; // 'custom', 'package', 'none'
     const today = new Date().toISOString().slice(0, 10);
 
-    // Fetch items with category_id for accurate category matching
+    // Fetch items with category_id and category_name
     const itemIds = items.map(i => i.id).filter(Boolean);
-    let itemCategoryMap = new Map();
+    let itemMap = new Map();
+    let categoryNamesMap = new Map();
+
     if (itemIds.length > 0) {
-      const itemsDbRes = await pool.query('SELECT id, category_id FROM items WHERE id = ANY($1::int[])', [itemIds]);
-      itemsDbRes.rows.forEach(r => itemCategoryMap.set(r.id, r.category_id));
+      const itemsDbRes = await pool.query(`
+        SELECT i.id, i.name, i.category_id, c.name as category_name
+        FROM items i
+        LEFT JOIN categories c ON i.category_id = c.id
+        WHERE i.id = ANY($1::int[])
+      `, [itemIds]);
+
+      itemsDbRes.rows.forEach(r => {
+        itemMap.set(r.id, r);
+        if (r.category_id && r.category_name) {
+          categoryNamesMap.set(r.category_id, r.category_name);
+        }
+      });
     }
 
-    let calculatedItemDiscounts = [];
-    let totalDiscountAmount = 0;
-
+    let activeRules = [];
     if (discountMode === 'custom') {
-      // 1. Priority 1: Customer-specific discount
       const customRulesRes = await pool.query(`
         SELECT * FROM khata_customer_discounts 
         WHERE customer_id = $1 AND is_active = true
           AND (start_date IS NULL OR start_date <= $2)
           AND (expiry_date IS NULL OR expiry_date >= $2)
       `, [customer_id, today]);
-      const customRules = customRulesRes.rows;
-
-      calculatedItemDiscounts = items.map(item => {
-        const itemCatId = itemCategoryMap.get(item.id);
-        const originalLineTotal = item.price * item.qty;
-
-        // Matching priority: Specific item > Specific category > Entire order
-        const itemRule = customRules.find(r => r.applies_to === 'item' && r.item_id === item.id);
-        const catRule = customRules.find(r => r.applies_to === 'category' && r.category_id === itemCatId);
-        const entireOrderRule = customRules.find(r => r.applies_to === 'entire_order');
-
-        let matchedRule = itemRule || catRule || entireOrderRule;
-        let discountPct = matchedRule ? parseFloat(matchedRule.discount_percent) : 0;
-        let ruleName = matchedRule 
-          ? (itemRule ? `Item Discount (${discountPct}%)` : (catRule ? `Category Discount (${discountPct}%)` : `Order Discount (${discountPct}%)`))
-          : 'None';
-
-        const discountAmt = parseFloat(((originalLineTotal * discountPct) / 100).toFixed(2));
-        const finalLinePrice = Math.max(0, originalLineTotal - discountAmt);
-        totalDiscountAmount += discountAmt;
-
-        return {
-          id: item.id,
-          name: item.name,
-          qty: item.qty,
-          unitPrice: item.price,
-          originalTotal: originalLineTotal,
-          discountPercent: discountPct,
-          discountAmount: discountAmt,
-          finalPrice: finalLinePrice,
-          ruleApplied: ruleName
-        };
-      });
-
+      activeRules = customRulesRes.rows.map(r => ({
+        ...r,
+        type: r.applies_to,
+        target_id: r.applies_to === 'item' ? r.item_id : (r.applies_to === 'category' ? r.category_id : null),
+        discount_type: r.discount_type || 'percent',
+        discount_value: parseFloat(r.discount_value !== null && r.discount_value !== undefined ? r.discount_value : (r.discount_type === 'fixed' ? r.fixed_discount : r.discount_percent)) || 0
+      }));
     } else if (discountMode === 'package' && customer.discount_package_id && customer.package_status === 'Active') {
-      // 2. Priority 2: Assigned discount package
-      const packageRules = Array.isArray(customer.package_rules) ? customer.package_rules : [];
-
-      calculatedItemDiscounts = items.map(item => {
-        const itemCatId = itemCategoryMap.get(item.id);
-        const originalLineTotal = item.price * item.qty;
-
-        // Rules structure: { type: 'item'|'category'|'entire_order', target_id, discount_percent }
-        const itemRule = packageRules.find(r => r.type === 'item' && parseInt(r.target_id) === item.id);
-        const catRule = packageRules.find(r => r.type === 'category' && parseInt(r.target_id) === itemCatId);
-        const entireOrderRule = packageRules.find(r => r.type === 'entire_order');
-
-        let matchedRule = itemRule || catRule || entireOrderRule;
-        let discountPct = matchedRule ? parseFloat(matchedRule.discount_percent) : 0;
-        let ruleName = matchedRule 
-          ? `Package Rule: ${matchedRule.type} (${discountPct}%)`
-          : 'None';
-
-        const discountAmt = parseFloat(((originalLineTotal * discountPct) / 100).toFixed(2));
-        const finalLinePrice = Math.max(0, originalLineTotal - discountAmt);
-        totalDiscountAmount += discountAmt;
-
-        return {
-          id: item.id,
-          name: item.name,
-          qty: item.qty,
-          unitPrice: item.price,
-          originalTotal: originalLineTotal,
-          discountPercent: discountPct,
-          discountAmount: discountAmt,
-          finalPrice: finalLinePrice,
-          ruleApplied: ruleName
-        };
-      });
-
-    } else {
-      // 3. Priority 3: No discount or default customer discount fallback
-      const defaultPct = parseFloat(customer.default_discount) || 0;
-      calculatedItemDiscounts = items.map(item => {
-        const originalLineTotal = item.price * item.qty;
-        const discountAmt = parseFloat(((originalLineTotal * defaultPct) / 100).toFixed(2));
-        const finalLinePrice = Math.max(0, originalLineTotal - discountAmt);
-        totalDiscountAmount += discountAmt;
-
-        return {
-          id: item.id,
-          name: item.name,
-          qty: item.qty,
-          unitPrice: item.price,
-          originalTotal: originalLineTotal,
-          discountPercent: defaultPct,
-          discountAmount: discountAmt,
-          finalPrice: finalLinePrice,
-          ruleApplied: defaultPct > 0 ? `Default Customer Discount (${defaultPct}%)` : 'None'
-        };
-      });
+      const rawPackageRules = Array.isArray(customer.package_rules) ? customer.package_rules : [];
+      activeRules = rawPackageRules.map(r => ({
+        ...r,
+        applies_to: r.type,
+        discount_type: r.discount_type || 'percent',
+        discount_value: parseFloat(r.discount_value !== undefined ? r.discount_value : (r.discount_percent || r.fixed_discount || 0)) || 0
+      }));
     }
 
-    const subtotal = items.reduce((s, i) => s + (i.price * i.qty), 0);
-    const finalTotal = Math.max(0, subtotal - totalDiscountAmount);
+    let calculatedItemDiscounts = [];
+    let appliedRulesMap = new Map();
+    let totalDiscountAmount = 0;
+
+    for (const item of items) {
+      const dbItem = itemMap.get(item.id) || {};
+      const itemCatId = dbItem.category_id;
+      const catName = dbItem.category_name || categoryNamesMap.get(itemCatId) || 'Category';
+      const originalLineTotal = parseFloat((item.price * item.qty).toFixed(2));
+
+      // Priority 1: Specific Item Rule
+      let matchedRule = null;
+      if (activeRules.length > 0) {
+        matchedRule = activeRules.find(r => (r.type === 'item' || r.applies_to === 'item') && parseInt(r.target_id || r.item_id) === item.id);
+        // Priority 2: Specific Category Rule
+        if (!matchedRule) {
+          matchedRule = activeRules.find(r => (r.type === 'category' || r.applies_to === 'category') && parseInt(r.target_id || r.category_id) === itemCatId);
+        }
+        // Priority 3: Entire Order Rule
+        if (!matchedRule) {
+          matchedRule = activeRules.find(r => r.type === 'entire_order' || r.applies_to === 'entire_order');
+        }
+      }
+
+      // Priority 4: Fallback to customer default discount if no specific rule matched
+      if (!matchedRule && parseFloat(customer.default_discount || 0) > 0) {
+        matchedRule = {
+          type: 'entire_order',
+          applies_to: 'entire_order',
+          discount_type: customer.default_discount_type || 'percent',
+          discount_value: parseFloat(customer.default_discount),
+          target_name: 'Customer Default'
+        };
+      }
+
+      if (matchedRule && matchedRule.discount_value > 0) {
+        const dType = matchedRule.discount_type || 'percent';
+        const dVal = parseFloat(matchedRule.discount_value) || 0;
+        let lineDiscount = 0;
+        let rateFormatted = '';
+        let targetLabel = '';
+
+        if (dType === 'percent') {
+          lineDiscount = parseFloat(((originalLineTotal * dVal) / 100).toFixed(2));
+          rateFormatted = `${dVal}%`;
+        } else {
+          // Fixed discount per unit
+          lineDiscount = parseFloat(Math.min(originalLineTotal, dVal * item.qty).toFixed(2));
+          rateFormatted = `Rs. ${dVal}`;
+        }
+
+        lineDiscount = Math.min(originalLineTotal, Math.max(0, lineDiscount));
+        totalDiscountAmount += lineDiscount;
+
+        if (matchedRule.type === 'item' || matchedRule.applies_to === 'item') {
+          targetLabel = item.name;
+        } else if (matchedRule.type === 'category' || matchedRule.applies_to === 'category') {
+          targetLabel = `${catName} Category`;
+        } else {
+          targetLabel = 'Order';
+        }
+
+        const summaryDisplay = `${targetLabel} – ${rateFormatted} Discount`;
+        const ruleKey = `${dType}_${matchedRule.type || matchedRule.applies_to}_${matchedRule.target_id || matchedRule.item_id || matchedRule.category_id || 'order'}`;
+
+        if (!appliedRulesMap.has(ruleKey)) {
+          appliedRulesMap.set(ruleKey, {
+            description: `${targetLabel} Discount`,
+            targetLabel,
+            discountType: dType,
+            rate: dVal,
+            rateFormatted,
+            summaryDisplay,
+            totalAmount: 0,
+            itemCount: 0
+          });
+        }
+        const ruleAgg = appliedRulesMap.get(ruleKey);
+        ruleAgg.totalAmount = parseFloat((ruleAgg.totalAmount + lineDiscount).toFixed(2));
+        ruleAgg.itemCount += item.qty;
+
+        calculatedItemDiscounts.push({
+          id: item.id,
+          name: item.name,
+          qty: item.qty,
+          unitPrice: item.price,
+          originalTotal: originalLineTotal,
+          discountType: dType,
+          discountValue: dVal,
+          discountRateLabel: rateFormatted,
+          discountAmount: lineDiscount,
+          finalPrice: parseFloat((originalLineTotal - lineDiscount).toFixed(2)),
+          ruleApplied: summaryDisplay
+        });
+      } else {
+        calculatedItemDiscounts.push({
+          id: item.id,
+          name: item.name,
+          qty: item.qty,
+          unitPrice: item.price,
+          originalTotal: originalLineTotal,
+          discountType: 'none',
+          discountValue: 0,
+          discountRateLabel: '0%',
+          discountAmount: 0,
+          finalPrice: originalLineTotal,
+          ruleApplied: 'None'
+        });
+      }
+    }
+
+    const appliedRules = Array.from(appliedRulesMap.values()).map(r => ({
+      ...r,
+      slipDisplay: r.discountType === 'percent'
+        ? `${r.rateFormatted} (Rs. ${r.totalAmount.toFixed(2)})`
+        : `Rs. ${r.totalAmount.toFixed(2)}`
+    }));
+
+    const hasPercent = appliedRules.some(r => r.discountType === 'percent' && r.totalAmount > 0);
+    const hasFixed = appliedRules.some(r => r.discountType === 'fixed' && r.totalAmount > 0);
+
+    let overallDiscountType = 'None';
+    if (hasPercent && hasFixed) {
+      overallDiscountType = 'Both';
+    } else if (hasPercent) {
+      overallDiscountType = 'Percentage';
+    } else if (hasFixed) {
+      overallDiscountType = 'Fixed Amount';
+    }
+
+    const subtotal = rawSubtotal;
+    const totalDiscount = parseFloat(totalDiscountAmount.toFixed(2));
+    const finalTotal = parseFloat(Math.max(0, subtotal - totalDiscount).toFixed(2));
 
     res.json({
       success: true,
@@ -784,9 +874,11 @@ router.post('/calculate-discount', async (req, res) => {
       customerName: customer.name,
       discountMode,
       packageName: customer.package_name || null,
-      subtotal: parseFloat(subtotal.toFixed(2)),
-      totalDiscount: parseFloat(totalDiscountAmount.toFixed(2)),
-      finalTotal: parseFloat(finalTotal.toFixed(2)),
+      subtotal,
+      totalDiscount,
+      finalTotal,
+      overallDiscountType,
+      appliedRules,
       itemDiscounts: calculatedItemDiscounts
     });
   } catch (err) {
