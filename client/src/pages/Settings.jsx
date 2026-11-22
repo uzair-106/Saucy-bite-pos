@@ -21,7 +21,8 @@ import {
   FileText,
   Boxes,
   Database,
-  Check
+  Check,
+  Receipt
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import axios from 'axios'
@@ -89,6 +90,14 @@ export default function Settings() {
   const [stockDeductionPolicy, setStockDeductionPolicy] = useState('protect_negative')
   const [savingDeduction, setSavingDeduction] = useState(false)
 
+  // Expenses & Khata Settings State
+  const [expensesSettings, setExpensesSettings] = useState({
+    enable_salary_expenses: false,
+    enable_manual_production_cost: true,
+    enable_auto_production_cost: true
+  })
+  const [savingExpensesSettings, setSavingExpensesSettings] = useState(false)
+
   useEffect(() => {
     // Load Stock Deduction Policy for Admin & Developer
     const userRole = (user?.role || '').toLowerCase()
@@ -102,6 +111,16 @@ export default function Settings() {
         setStockDeductionPolicy(policy)
       })
       .catch(err => console.error(err))
+
+      axios.get(`${API}/api/settings/expenses_settings`, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      .then(res => {
+        if (res.data?.value) {
+          setExpensesSettings(prev => ({ ...prev, ...res.data.value }))
+        }
+      })
+      .catch(err => console.error('Failed to load expenses settings:', err))
     }
 
     if (user?.role?.toLowerCase() === 'developer') {
@@ -182,6 +201,22 @@ export default function Settings() {
       toast.error('Failed to update stock deduction policy')
     } finally {
       setSavingDeduction(false)
+    }
+  }
+
+  const handleSaveExpensesSettings = async (updated) => {
+    setSavingExpensesSettings(true)
+    try {
+      const merged = { ...expensesSettings, ...updated }
+      await axios.post(`${API}/api/settings/expenses_settings`, merged, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      setExpensesSettings(merged)
+      toast.success('Expenses & Khata settings saved successfully!')
+    } catch (err) {
+      toast.error('Failed to save settings: ' + (err.response?.data?.error || err.message))
+    } finally {
+      setSavingExpensesSettings(false)
     }
   }
 
@@ -485,6 +520,14 @@ export default function Settings() {
               onClick={() => setActiveTab('stock_deduction')}
             >
               <Boxes size={18} /> Stock Deduction
+            </button>
+          )}
+          {isAdmin && (
+            <button 
+              className={`settings-nav-item ${activeTab === 'expenses_khata' ? 'active' : ''}`}
+              onClick={() => setActiveTab('expenses_khata')}
+            >
+              <Receipt size={18} /> Expenses &amp; Khata
             </button>
           )}
           {role === 'developer' && (
@@ -1226,6 +1269,87 @@ export default function Settings() {
                   <span className="spin" style={{ display: 'inline-block' }}>⟳</span> Saving policy...
                 </div>
               )}
+            </div>
+          )}
+
+          {activeTab === 'expenses_khata' && isAdmin && (
+            <div className="settings-card fade-in">
+              <div className="card-header">
+                <h2>Expenses &amp; Khata Module Settings</h2>
+                <p>Configure expense modules, production cost synchronization, and review role access permissions.</p>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 15 }}>
+                {/* Salary Expense Toggle */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px', background: 'var(--surface-2, #f8f9fa)', borderRadius: 10, border: '1px solid var(--border-color, #e5e7eb)' }}>
+                  <div>
+                    <h4 style={{ margin: '0 0 4px', fontSize: 15, fontWeight: 600 }}>Enable Salary Expenses</h4>
+                    <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
+                      When enabled, Salary Expenses will appear in the Expenses dashboard and category summary. When disabled, it is hidden from entry and summaries without deleting past records.
+                    </p>
+                  </div>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', cursor: 'pointer', marginLeft: 16 }}>
+                    <input 
+                      type="checkbox" 
+                      checked={!!expensesSettings.enable_salary_expenses} 
+                      onChange={(e) => handleSaveExpensesSettings({ enable_salary_expenses: e.target.checked })}
+                      disabled={savingExpensesSettings}
+                      style={{ width: 22, height: 22, accentColor: 'var(--primary)', cursor: 'pointer' }}
+                    />
+                  </label>
+                </div>
+
+                {/* Manual Production Cost Toggle */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px', background: 'var(--surface-2, #f8f9fa)', borderRadius: 10, border: '1px solid var(--border-color, #e5e7eb)' }}>
+                  <div>
+                    <h4 style={{ margin: '0 0 4px', fontSize: 15, fontWeight: 600 }}>Add Manual Production Cost to Expenses</h4>
+                    <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
+                      When enabled, finalized manual ingredient consumption costs from the Production Cost module automatically appear in the Expenses sheet with unique date references to avoid duplicates.
+                    </p>
+                  </div>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', cursor: 'pointer', marginLeft: 16 }}>
+                    <input 
+                      type="checkbox" 
+                      checked={!!expensesSettings.enable_manual_production_cost} 
+                      onChange={(e) => handleSaveExpensesSettings({ enable_manual_production_cost: e.target.checked })}
+                      disabled={savingExpensesSettings}
+                      style={{ width: 22, height: 22, accentColor: 'var(--primary)', cursor: 'pointer' }}
+                    />
+                  </label>
+                </div>
+
+                {/* Automatic Stock Deduction Cost Toggle */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px', background: 'var(--surface-2, #f8f9fa)', borderRadius: 10, border: '1px solid var(--border-color, #e5e7eb)' }}>
+                  <div>
+                    <h4 style={{ margin: '0 0 4px', fontSize: 15, fontWeight: 600 }}>Add Automatic Stock Deduction Cost to Expenses</h4>
+                    <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
+                      When enabled, the cost of ingredients automatically consumed during order completions is calculated and included in the financial expense reporting.
+                    </p>
+                  </div>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', cursor: 'pointer', marginLeft: 16 }}>
+                    <input 
+                      type="checkbox" 
+                      checked={!!expensesSettings.enable_auto_production_cost} 
+                      onChange={(e) => handleSaveExpensesSettings({ enable_auto_production_cost: e.target.checked })}
+                      disabled={savingExpensesSettings}
+                      style={{ width: 22, height: 22, accentColor: 'var(--primary)', cursor: 'pointer' }}
+                    />
+                  </label>
+                </div>
+
+                {/* Role Permissions Summary */}
+                <div style={{ padding: '16px', background: '#f0fdf4', borderRadius: 10, border: '1px solid #bbf7d0', marginTop: 10 }}>
+                  <h4 style={{ margin: '0 0 8px', fontSize: 15, fontWeight: 600, color: '#166534' }}>
+                    Role &amp; Security Permissions Overview
+                  </h4>
+                  <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13, color: '#15803d', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <li><strong>Edit / Delete Finalized Expenses:</strong> Restricted to <em>Admin</em> &amp; <em>Developer</em> roles with mandatory audit history tracking.</li>
+                    <li><strong>Khata Module Access &amp; Customer Ledger:</strong> Available to <em>Admin</em>, <em>Developer</em>, and <em>Operator</em> (cashiers can select Khata and record payments).</li>
+                    <li><strong>Discount Packages &amp; Custom Rules Management:</strong> Restricted to <em>Admin</em> &amp; <em>Developer</em> roles.</li>
+                    <li><strong>Manual Production Cost Daily Entries:</strong> Accessible to <em>Admin</em>, <em>Developer</em>, and <em>Operator</em> roles for daily morning &amp; evening stock audits.</li>
+                  </ul>
+                </div>
+              </div>
             </div>
           )}
         </main>

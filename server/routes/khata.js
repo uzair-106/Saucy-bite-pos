@@ -1,0 +1,798 @@
+const express = require('express');
+const router = express.Router();
+const pool = require('../db');
+const { authenticateToken, isAdmin } = require('../middleware/auth');
+
+router.use(authenticateToken);
+
+// ==========================================
+// 1. KHATA CUSTOMERS CRUD
+// ==========================================
+
+// GET all Khata customers (with optional search, status filter)
+router.get('/customers', async (req, res) => {
+  try {
+    const { search, status } = req.query;
+    let whereClauses = [];
+    let params = [];
+
+    if (status && status !== 'all') {
+      params.push(status);
+      whereClauses.push(`c.status = $${params.length}`);
+    }
+
+    if (search && search.trim()) {
+      params.push(`%${search.trim().toLowerCase()}%`);
+      whereClauses.push(`(LOWER(c.name) LIKE $${params.length} OR LOWER(c.phone) LIKE $${params.length})`);
+    }
+
+    const whereStr = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+
+    const query = `
+      SELECT 
+        c.*,
+        p.name as package_name,
+        (SELECT COUNT(*) FROM khata_customer_discounts d WHERE d.customer_id = c.id AND d.is_active = true) as active_custom_rules_count
+      FROM khata_customers c
+      LEFT JOIN discount_packages p ON c.discount_package_id = p.id
+      ${whereStr}
+      ORDER BY c.name ASC
+    `;
+
+    const result = await pool.query(query, params);
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Error fetching khata customers:', err);
+    res.status(500).json({ error: 'Failed to fetch khata customers: ' + err.message });
+  }
+});
+
+// GET active Khata customers for POS dropdown
+router.get('/active-customers', async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT c.id, c.name, c.phone, c.address, c.balance, c.default_discount, 
+             c.discount_mode, c.discount_package_id, p.name as package_name
+      FROM khata_customers c
+      LEFT JOIN discount_packages p ON c.discount_package_id = p.id
+      WHERE c.status = 'Active'
+      ORDER BY c.name ASC
+    `);
+    res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET single customer by ID with full profile & custom rules
+router.get('/customers/:id', async (req, res) => {
+  const { id } = req.params;
+  try {
+    const custRes = await pool.query(`
+      SELECT c.*, p.name as package_name, p.rules as package_rules
+      FROM khata_customers c
+      LEFT JOIN discount_packages p ON c.discount_package_id = p.id
+      WHERE c.id = $1
+    `, [id]);
+
+    if (custRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Customer not found' });
+    }
+
+    // Fetch custom discounts
+    const rulesRes = await pool.query(`
+      SELECT d.*, 
+             cat.name as category_name, 
+             it.name as item_name
+      FROM khata_customer_discounts d
+      LEFT JOIN categories cat ON d.category_id = cat.id
+      LEFT JOIN items it ON d.item_id = it.id
+      WHERE d.customer_id = $1
+      ORDER BY d.created_at DESC
+    `, [id]);
+
+    res.json({
+      customer: custRes.rows[0],
+      customDiscounts: rulesRes.rows
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST register new Khata customer
+router.post('/customers', async (req, res) => {
+  const { name, phone, address, notes, default_discount, status = 'Active', discount_mode = 'none', discount_package_id } = req.body;
+
+  if (!name || !name.trim()) return res.status(400).json({ error: 'Customer Name is required' });
+  if (!phone || !phone.trim()) return res.status(400).json({ error: 'Phone number is required' });
+
+  try {
+    const result = await pool.query(`
+      INSERT INTO khata_customers (
+        name, phone, address, notes, default_discount, 
+        status, discount_mode, discount_package_id, total_credit, total_paid, balance
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, 0, 0)
+      RETURNING *
+    `, [
+      name.trim(),
+      phone.trim(),
+      address ? address.trim() : null,
+      notes ? notes.trim() : null,
+      parseFloat(default_discount) || 0,
+      status || 'Active',
+      discount_mode || 'none',
+      discount_package_id ? parseInt(discount_package_id) : null
+    ]);
+
+    res.status(201).json({ success: true, customer: result.rows[0] });
+  } catch (err) {
+    console.error('Error creating khata customer:', err);
+    res.status(500).json({ error: 'Failed to create customer: ' + err.message });
+  }
+});
+
+// PUT update customer details
+router.put('/customers/:id', async (req, res) => {
+  const { id } = req.params;
+  const { name, phone, address, notes, default_discount, status, discount_mode, discount_package_id } = req.body;
+
+  if (!name || !name.trim()) return res.status(400).json({ error: 'Customer Name is required' });
+  if (!phone || !phone.trim()) return res.status(400).json({ error: 'Phone number is required' });
+
+  try {
+    const result = await pool.query(`
+      UPDATE khata_customers
+      SET name = $1,
+          phone = $2,
+          address = $3,
+          notes = $4,
+          default_discount = $5,
+          status = $6,
+          discount_mode = $7,
+          discount_package_id = $8,
+          updated_at = NOW()
+      WHERE id = $9
+      RETURNING *
+    `, [
+      name.trim(),
+      phone.trim(),
+      address ? address.trim() : null,
+      notes ? notes.trim() : null,
+      parseFloat(default_discount) || 0,
+      status || 'Active',
+      discount_mode || 'none',
+      discount_package_id ? parseInt(discount_package_id) : null,
+      id
+    ]);
+
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Customer not found' });
+    res.json({ success: true, customer: result.rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update customer: ' + err.message });
+  }
+});
+
+// ==========================================
+// 2. KHATA TRANSACTIONS & PAYMENTS
+// ==========================================
+
+// GET transactions for a specific customer
+router.get('/customers/:id/transactions', async (req, res) => {
+  const { id } = req.params;
+  const { from, to } = req.query;
+
+  let whereClauses = ['t.customer_id = $1'];
+  let params = [id];
+
+  if (from && to) {
+    params.push(from, to);
+    whereClauses.push(`DATE(t.created_at) >= $2 AND DATE(t.created_at) <= $3`);
+  }
+
+  try {
+    const query = `
+      SELECT t.*, o.slip_number, o.grand_total as order_total, o.created_at as order_date
+      FROM khata_transactions t
+      LEFT JOIN orders o ON t.order_id = o.id
+      WHERE ${whereClauses.join(' AND ')}
+      ORDER BY t.created_at DESC
+    `;
+    const result = await pool.query(query, params);
+    res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST add payment against customer Khata account
+router.post('/customers/:id/payment', async (req, res) => {
+  const { id } = req.params;
+  const { amount, payment_method = 'Cash', notes, date } = req.body;
+
+  if (!amount || isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) {
+    return res.status(400).json({ error: 'Please enter a valid payment amount greater than 0.' });
+  }
+
+  const payAmount = parseFloat(amount);
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    // 1. Lock customer row for balance update
+    const custRes = await client.query('SELECT * FROM khata_customers WHERE id = $1 FOR UPDATE', [id]);
+    if (custRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Customer not found' });
+    }
+    const customer = custRes.rows[0];
+    const currentBalance = parseFloat(customer.balance) || 0;
+    const newBalance = currentBalance - payAmount;
+    const newTotalPaid = (parseFloat(customer.total_paid) || 0) + payAmount;
+
+    // 2. Insert payment transaction
+    const transRes = await client.query(`
+      INSERT INTO khata_transactions (
+        customer_id, type, amount, balance_after, payment_method, notes, recorded_by, created_at
+      )
+      VALUES ($1, 'Payment', $2, $3, $4, $5, $6, COALESCE($7::timestamptz, NOW()))
+      RETURNING *
+    `, [
+      id,
+      payAmount,
+      newBalance,
+      payment_method || 'Cash',
+      notes || 'Khata Payment Received',
+      req.user?.username || 'Staff',
+      date ? `${date}T12:00:00Z` : null
+    ]);
+
+    // 3. Update customer balance
+    await client.query(`
+      UPDATE khata_customers
+      SET balance = $1,
+          total_paid = $2,
+          updated_at = NOW()
+      WHERE id = $3
+    `, [newBalance, newTotalPaid, id]);
+
+    await client.query('COMMIT');
+    res.status(201).json({
+      success: true,
+      message: `Payment of Rs ${payAmount.toFixed(2)} recorded successfully!`,
+      transaction: transRes.rows[0],
+      newBalance
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Error recording khata payment:', err);
+    res.status(500).json({ error: 'Failed to record payment: ' + err.message });
+  } finally {
+    client.release();
+  }
+});
+
+// POST reverse transaction (Admin / Developer)
+router.post('/transactions/:id/reverse', isAdmin, async (req, res) => {
+  const { id } = req.params;
+  const { reason } = req.body;
+
+  if (!reason || !reason.trim()) {
+    return res.status(400).json({ error: 'Reversal reason is required.' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const transRes = await client.query('SELECT * FROM khata_transactions WHERE id = $1 FOR UPDATE', [id]);
+    if (transRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Transaction not found' });
+    }
+    const trans = transRes.rows[0];
+    if (trans.is_reversed) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Transaction has already been reversed.' });
+    }
+
+    const custRes = await client.query('SELECT * FROM khata_customers WHERE id = $1 FOR UPDATE', [trans.customer_id]);
+    const cust = custRes.rows[0];
+
+    const amt = parseFloat(trans.amount);
+    let newBalance = parseFloat(cust.balance);
+    let newTotalCredit = parseFloat(cust.total_credit);
+    let newTotalPaid = parseFloat(cust.total_paid);
+
+    if (trans.type === 'Credit') {
+      // Reversing a credit reduces credit and balance
+      newTotalCredit -= amt;
+      newBalance -= amt;
+    } else if (trans.type === 'Payment') {
+      // Reversing a payment reduces paid and increases balance
+      newTotalPaid -= amt;
+      newBalance += amt;
+    }
+
+    // Mark original transaction reversed
+    await client.query(`
+      UPDATE khata_transactions
+      SET is_reversed = true,
+          reversed_at = NOW(),
+          reversed_by = $1,
+          reversal_reason = $2
+      WHERE id = $3
+    `, [req.user?.username || 'Admin', reason.trim(), id]);
+
+    // Insert reversal audit entry
+    await client.query(`
+      INSERT INTO khata_transactions (
+        customer_id, order_id, type, amount, balance_after, payment_method, notes, recorded_by
+      )
+      VALUES ($1, $2, 'Adjustment', $3, $4, 'System Reversal', $5, $6)
+    `, [
+      trans.customer_id,
+      trans.order_id,
+      -amt,
+      newBalance,
+      `Reversal of Transaction #${trans.id} (${trans.type}): ${reason.trim()}`,
+      req.user?.username || 'Admin'
+    ]);
+
+    // Update customer balances
+    await client.query(`
+      UPDATE khata_customers
+      SET balance = $1,
+          total_credit = $2,
+          total_paid = $3,
+          updated_at = NOW()
+      WHERE id = $4
+    `, [newBalance, newTotalCredit, newTotalPaid, trans.customer_id]);
+
+    await client.query('COMMIT');
+    res.json({ success: true, message: 'Transaction reversed successfully', newBalance });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Error reversing khata transaction:', err);
+    res.status(500).json({ error: 'Failed to reverse transaction: ' + err.message });
+  } finally {
+    client.release();
+  }
+});
+
+// GET customer printable statement data
+router.get('/customers/:id/statement', async (req, res) => {
+  const { id } = req.params;
+  const { from, to } = req.query;
+
+  try {
+    const custRes = await pool.query('SELECT * FROM khata_customers WHERE id = $1', [id]);
+    if (custRes.rows.length === 0) return res.status(404).json({ error: 'Customer not found' });
+
+    let whereClauses = ['t.customer_id = $1'];
+    let params = [id];
+    if (from && to) {
+      params.push(from, to);
+      whereClauses.push(`DATE(t.created_at) >= $2 AND DATE(t.created_at) <= $3`);
+    }
+
+    const transRes = await pool.query(`
+      SELECT t.*, o.slip_number
+      FROM khata_transactions t
+      LEFT JOIN orders o ON t.order_id = o.id
+      WHERE ${whereClauses.join(' AND ')}
+      ORDER BY t.created_at ASC
+    `, params);
+
+    res.json({
+      success: true,
+      customer: custRes.rows[0],
+      dateRange: { from: from || null, to: to || null },
+      transactions: transRes.rows
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ==========================================
+// 3. DISCOUNT PACKAGES CRUD
+// ==========================================
+
+// GET all discount packages
+router.get('/packages', async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT p.*, COUNT(c.id) as assigned_customers_count
+      FROM discount_packages p
+      LEFT JOIN khata_customers c ON c.discount_package_id = p.id
+      GROUP BY p.id
+      ORDER BY p.name ASC
+    `);
+    res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST create discount package
+router.post('/packages', isAdmin, async (req, res) => {
+  const { name, description, rules = [], status = 'Active' } = req.body;
+  if (!name || !name.trim()) return res.status(400).json({ error: 'Package Name is required' });
+
+  try {
+    const result = await pool.query(`
+      INSERT INTO discount_packages (name, description, rules, status)
+      VALUES ($1, $2, $3, $4)
+      RETURNING *
+    `, [name.trim(), description ? description.trim() : null, JSON.stringify(rules), status || 'Active']);
+
+    res.status(201).json({ success: true, package: result.rows[0] });
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'A package with this name already exists.' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT update discount package
+router.put('/packages/:id', isAdmin, async (req, res) => {
+  const { id } = req.params;
+  const { name, description, rules, status } = req.body;
+  if (!name || !name.trim()) return res.status(400).json({ error: 'Package Name is required' });
+
+  try {
+    const result = await pool.query(`
+      UPDATE discount_packages
+      SET name = $1,
+          description = $2,
+          rules = $3,
+          status = $4,
+          updated_at = NOW()
+      WHERE id = $5
+      RETURNING *
+    `, [name.trim(), description ? description.trim() : null, JSON.stringify(rules || []), status || 'Active', id]);
+
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Package not found' });
+    res.json({ success: true, package: result.rows[0] });
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'A package with this name already exists.' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST duplicate discount package
+router.post('/packages/:id/duplicate', isAdmin, async (req, res) => {
+  const { id } = req.params;
+  try {
+    const orig = await pool.query('SELECT * FROM discount_packages WHERE id = $1', [id]);
+    if (orig.rows.length === 0) return res.status(404).json({ error: 'Original package not found' });
+
+    const p = orig.rows[0];
+    const newName = `Copy of ${p.name} (${Date.now().toString().slice(-4)})`;
+
+    const ins = await pool.query(`
+      INSERT INTO discount_packages (name, description, rules, status)
+      VALUES ($1, $2, $3, $4)
+      RETURNING *
+    `, [newName, p.description, JSON.stringify(p.rules), p.status]);
+
+    res.status(201).json({ success: true, package: ins.rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE discount package
+router.delete('/packages/:id', isAdmin, async (req, res) => {
+  const { id } = req.params;
+  try {
+    // Unassign customers first or check
+    await pool.query('UPDATE khata_customers SET discount_package_id = NULL WHERE discount_package_id = $1', [id]);
+    const delRes = await pool.query('DELETE FROM discount_packages WHERE id = $1 RETURNING *', [id]);
+    if (delRes.rows.length === 0) return res.status(404).json({ error: 'Package not found' });
+    res.json({ success: true, message: 'Package deleted successfully' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST assign package to multiple customers
+router.post('/packages/:id/assign', isAdmin, async (req, res) => {
+  const { id } = req.params;
+  const { customer_ids = [] } = req.body;
+
+  if (!Array.isArray(customer_ids) || customer_ids.length === 0) {
+    return res.status(400).json({ error: 'Customer IDs array is required' });
+  }
+
+  try {
+    await pool.query(`
+      UPDATE khata_customers
+      SET discount_package_id = $1,
+          discount_mode = 'package',
+          updated_at = NOW()
+      WHERE id = ANY($2::int[])
+    `, [id, customer_ids]);
+
+    res.json({ success: true, message: `Package assigned to ${customer_ids.length} customer(s).` });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ==========================================
+// 4. CUSTOMER CUSTOM DISCOUNT RULES
+// ==========================================
+
+// POST add customer discount rule
+router.post('/customers/:id/discounts', isAdmin, async (req, res) => {
+  const { id } = req.params;
+  const { applies_to, category_id, item_id, discount_percent, start_date, expiry_date, is_active = true } = req.body;
+
+  const validApplies = ['entire_order', 'category', 'item'];
+  if (!validApplies.includes(applies_to)) {
+    return res.status(400).json({ error: `applies_to must be one of: ${validApplies.join(', ')}` });
+  }
+
+  const pct = parseFloat(discount_percent);
+  if (isNaN(pct) || pct < 0 || pct > 100) {
+    return res.status(400).json({ error: 'Discount percent must be between 0 and 100.' });
+  }
+
+  try {
+    const result = await pool.query(`
+      INSERT INTO khata_customer_discounts (
+        customer_id, applies_to, category_id, item_id, discount_percent, start_date, expiry_date, is_active
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      RETURNING *
+    `, [
+      id,
+      applies_to,
+      applies_to === 'category' ? category_id : null,
+      applies_to === 'item' ? item_id : null,
+      pct,
+      start_date || null,
+      expiry_date || null,
+      is_active !== undefined ? is_active : true
+    ]);
+
+    res.status(201).json({ success: true, discountRule: result.rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT update customer discount rule
+router.put('/customers/:id/discounts/:ruleId', isAdmin, async (req, res) => {
+  const { id, ruleId } = req.params;
+  const { applies_to, category_id, item_id, discount_percent, start_date, expiry_date, is_active } = req.body;
+
+  try {
+    const result = await pool.query(`
+      UPDATE khata_customer_discounts
+      SET applies_to = COALESCE($1, applies_to),
+          category_id = $2,
+          item_id = $3,
+          discount_percent = COALESCE($4, discount_percent),
+          start_date = $5,
+          expiry_date = $6,
+          is_active = COALESCE($7, is_active)
+      WHERE id = $8 AND customer_id = $9
+      RETURNING *
+    `, [
+      applies_to,
+      category_id || null,
+      item_id || null,
+      discount_percent !== undefined ? parseFloat(discount_percent) : null,
+      start_date,
+      expiry_date,
+      is_active,
+      ruleId,
+      id
+    ]);
+
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Discount rule not found' });
+    res.json({ success: true, discountRule: result.rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE customer discount rule
+router.delete('/customers/:id/discounts/:ruleId', isAdmin, async (req, res) => {
+  const { id, ruleId } = req.params;
+  try {
+    const result = await pool.query('DELETE FROM khata_customer_discounts WHERE id = $1 AND customer_id = $2 RETURNING *', [ruleId, id]);
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Rule not found' });
+    res.json({ success: true, message: 'Discount rule deleted' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ==========================================
+// 5. DISCOUNT CALCULATION ENGINE
+// ==========================================
+
+// Helper: Calculate discounts based on Priority:
+// 1. Customer-specific custom discount
+// 2. Assigned discount package
+// 3. No discount (default discount fallback)
+// Prevents unintended stacking
+router.post('/calculate-discount', async (req, res) => {
+  const { customer_id, items = [] } = req.body;
+
+  if (!customer_id) {
+    return res.json({
+      discountMode: 'none',
+      totalDiscount: 0,
+      itemDiscounts: items.map(it => ({
+        id: it.id,
+        name: it.name,
+        qty: it.qty,
+        unitPrice: it.price,
+        originalTotal: it.price * it.qty,
+        discountPercent: 0,
+        discountAmount: 0,
+        finalPrice: it.price * it.qty,
+        ruleApplied: 'No Customer'
+      }))
+    });
+  }
+
+  try {
+    const custRes = await pool.query(`
+      SELECT c.*, p.rules as package_rules, p.status as package_status
+      FROM khata_customers c
+      LEFT JOIN discount_packages p ON c.discount_package_id = p.id
+      WHERE c.id = $1
+    `, [customer_id]);
+
+    if (custRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Customer not found' });
+    }
+
+    const customer = custRes.rows[0];
+    const discountMode = customer.discount_mode || 'none'; // 'custom', 'package', 'none'
+    const today = new Date().toISOString().slice(0, 10);
+
+    // Fetch items with category_id for accurate category matching
+    const itemIds = items.map(i => i.id).filter(Boolean);
+    let itemCategoryMap = new Map();
+    if (itemIds.length > 0) {
+      const itemsDbRes = await pool.query('SELECT id, category_id FROM items WHERE id = ANY($1::int[])', [itemIds]);
+      itemsDbRes.rows.forEach(r => itemCategoryMap.set(r.id, r.category_id));
+    }
+
+    let calculatedItemDiscounts = [];
+    let totalDiscountAmount = 0;
+
+    if (discountMode === 'custom') {
+      // 1. Priority 1: Customer-specific discount
+      const customRulesRes = await pool.query(`
+        SELECT * FROM khata_customer_discounts 
+        WHERE customer_id = $1 AND is_active = true
+          AND (start_date IS NULL OR start_date <= $2)
+          AND (expiry_date IS NULL OR expiry_date >= $2)
+      `, [customer_id, today]);
+      const customRules = customRulesRes.rows;
+
+      calculatedItemDiscounts = items.map(item => {
+        const itemCatId = itemCategoryMap.get(item.id);
+        const originalLineTotal = item.price * item.qty;
+
+        // Matching priority: Specific item > Specific category > Entire order
+        const itemRule = customRules.find(r => r.applies_to === 'item' && r.item_id === item.id);
+        const catRule = customRules.find(r => r.applies_to === 'category' && r.category_id === itemCatId);
+        const entireOrderRule = customRules.find(r => r.applies_to === 'entire_order');
+
+        let matchedRule = itemRule || catRule || entireOrderRule;
+        let discountPct = matchedRule ? parseFloat(matchedRule.discount_percent) : 0;
+        let ruleName = matchedRule 
+          ? (itemRule ? `Item Discount (${discountPct}%)` : (catRule ? `Category Discount (${discountPct}%)` : `Order Discount (${discountPct}%)`))
+          : 'None';
+
+        const discountAmt = parseFloat(((originalLineTotal * discountPct) / 100).toFixed(2));
+        const finalLinePrice = Math.max(0, originalLineTotal - discountAmt);
+        totalDiscountAmount += discountAmt;
+
+        return {
+          id: item.id,
+          name: item.name,
+          qty: item.qty,
+          unitPrice: item.price,
+          originalTotal: originalLineTotal,
+          discountPercent: discountPct,
+          discountAmount: discountAmt,
+          finalPrice: finalLinePrice,
+          ruleApplied: ruleName
+        };
+      });
+
+    } else if (discountMode === 'package' && customer.discount_package_id && customer.package_status === 'Active') {
+      // 2. Priority 2: Assigned discount package
+      const packageRules = Array.isArray(customer.package_rules) ? customer.package_rules : [];
+
+      calculatedItemDiscounts = items.map(item => {
+        const itemCatId = itemCategoryMap.get(item.id);
+        const originalLineTotal = item.price * item.qty;
+
+        // Rules structure: { type: 'item'|'category'|'entire_order', target_id, discount_percent }
+        const itemRule = packageRules.find(r => r.type === 'item' && parseInt(r.target_id) === item.id);
+        const catRule = packageRules.find(r => r.type === 'category' && parseInt(r.target_id) === itemCatId);
+        const entireOrderRule = packageRules.find(r => r.type === 'entire_order');
+
+        let matchedRule = itemRule || catRule || entireOrderRule;
+        let discountPct = matchedRule ? parseFloat(matchedRule.discount_percent) : 0;
+        let ruleName = matchedRule 
+          ? `Package Rule: ${matchedRule.type} (${discountPct}%)`
+          : 'None';
+
+        const discountAmt = parseFloat(((originalLineTotal * discountPct) / 100).toFixed(2));
+        const finalLinePrice = Math.max(0, originalLineTotal - discountAmt);
+        totalDiscountAmount += discountAmt;
+
+        return {
+          id: item.id,
+          name: item.name,
+          qty: item.qty,
+          unitPrice: item.price,
+          originalTotal: originalLineTotal,
+          discountPercent: discountPct,
+          discountAmount: discountAmt,
+          finalPrice: finalLinePrice,
+          ruleApplied: ruleName
+        };
+      });
+
+    } else {
+      // 3. Priority 3: No discount or default customer discount fallback
+      const defaultPct = parseFloat(customer.default_discount) || 0;
+      calculatedItemDiscounts = items.map(item => {
+        const originalLineTotal = item.price * item.qty;
+        const discountAmt = parseFloat(((originalLineTotal * defaultPct) / 100).toFixed(2));
+        const finalLinePrice = Math.max(0, originalLineTotal - discountAmt);
+        totalDiscountAmount += discountAmt;
+
+        return {
+          id: item.id,
+          name: item.name,
+          qty: item.qty,
+          unitPrice: item.price,
+          originalTotal: originalLineTotal,
+          discountPercent: defaultPct,
+          discountAmount: discountAmt,
+          finalPrice: finalLinePrice,
+          ruleApplied: defaultPct > 0 ? `Default Customer Discount (${defaultPct}%)` : 'None'
+        };
+      });
+    }
+
+    const subtotal = items.reduce((s, i) => s + (i.price * i.qty), 0);
+    const finalTotal = Math.max(0, subtotal - totalDiscountAmount);
+
+    res.json({
+      success: true,
+      customerId: customer.id,
+      customerName: customer.name,
+      discountMode,
+      packageName: customer.package_name || null,
+      subtotal: parseFloat(subtotal.toFixed(2)),
+      totalDiscount: parseFloat(totalDiscountAmount.toFixed(2)),
+      finalTotal: parseFloat(finalTotal.toFixed(2)),
+      itemDiscounts: calculatedItemDiscounts
+    });
+  } catch (err) {
+    console.error('Error calculating discounts:', err);
+    res.status(500).json({ error: 'Failed to calculate discounts: ' + err.message });
+  }
+});
+
+module.exports = router;

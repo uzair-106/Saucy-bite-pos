@@ -20,7 +20,26 @@ export default function StockManagement() {
   // 1. Single New/Edit Item Modal (Screenshot 3 - NO PRICING)
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editId, setEditId] = useState(null)
-  const [formData, setFormData] = useState({ name: '', unit: 'kg', low_stock_threshold: '' })
+  const [formData, setFormData] = useState({ name: '', unit: 'kg', low_stock_threshold: '', enable_auto_deduct: true })
+
+  // Quick Navigation Tabs State & Refs
+  const [activeNavTab, setActiveNavTab] = useState('remaining')
+  const remainingRef = useRef(null)
+  const todayRef = useRef(null)
+  const wasteRef = useRef(null)
+
+  const scrollToSection = (tabKey) => {
+    setActiveNavTab(tabKey)
+    const map = {
+      remaining: remainingRef,
+      today: todayRef,
+      waste: wasteRef
+    }
+    const targetRef = map[tabKey]
+    if (targetRef && targetRef.current) {
+      targetRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }
 
   // 2. Bulk Add New Items Modal (Screenshot 1)
   const [isBulkAddItemsOpen, setIsBulkAddItemsOpen] = useState(false)
@@ -51,7 +70,10 @@ export default function StockManagement() {
   const fetchStock = async () => {
     try {
       const res = await axios.get(`/api/stock?_t=${Date.now()}`)
-      setStockItems(res.data)
+      const items = Array.isArray(res.data) ? res.data : []
+      // Sort latest-first using creation timestamp / ID
+      items.sort((a, b) => new Date(b.created_at || b.updated_at || 0) - new Date(a.created_at || a.updated_at || 0) || (b.id - a.id))
+      setStockItems(items)
     } catch (err) {
       console.error(err)
       toast.error('Could not load stock items.')
@@ -61,7 +83,10 @@ export default function StockManagement() {
   const fetchHistory = async () => {
     try {
       const res = await axios.get(`/api/stock/history?_t=${Date.now()}`)
-      setHistory(res.data)
+      const hist = Array.isArray(res.data) ? res.data : []
+      // Sort latest-first by created_at timestamp
+      hist.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0) || (b.id - a.id))
+      setHistory(hist)
     } catch (err) {
       console.error(err)
     }
@@ -70,7 +95,9 @@ export default function StockManagement() {
   const fetchWasteHistory = async () => {
     try {
       const res = await axios.get(`/api/stock/waste?_t=${Date.now()}`)
-      setWasteHistory(res.data)
+      const waste = Array.isArray(res.data) ? res.data : []
+      waste.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0) || (b.id - a.id))
+      setWasteHistory(waste)
     } catch (err) {
       console.error(err)
     }
@@ -95,18 +122,19 @@ export default function StockManagement() {
       setFormData({ 
         name: item.name, 
         unit: item.unit || 'kg', 
-        low_stock_threshold: item.low_stock_threshold || ''
+        low_stock_threshold: item.low_stock_threshold || '',
+        enable_auto_deduct: item.enable_auto_deduct !== false
       })
     } else {
       setEditId(null)
-      setFormData({ name: '', unit: 'kg', low_stock_threshold: '' })
+      setFormData({ name: '', unit: 'kg', low_stock_threshold: '', enable_auto_deduct: true })
     }
     setIsModalOpen(true)
   }
 
   const handleCloseModal = () => {
     setIsModalOpen(false)
-    setFormData({ name: '', unit: 'kg', low_stock_threshold: '' })
+    setFormData({ name: '', unit: 'kg', low_stock_threshold: '', enable_auto_deduct: true })
     setEditId(null)
   }
 
@@ -123,7 +151,8 @@ export default function StockManagement() {
       await axios[method](url, {
         name: formData.name.trim(),
         unit: formData.unit,
-        low_stock_threshold: parseFloat(formData.low_stock_threshold) || 0
+        low_stock_threshold: parseFloat(formData.low_stock_threshold) || 0,
+        enable_auto_deduct: Boolean(formData.enable_auto_deduct)
       })
 
       toast.success(isEdit ? 'Stock item updated' : 'New stock item created')
@@ -579,40 +608,6 @@ export default function StockManagement() {
 
   return (
     <>
-      {/* Low Stock Alerts */}
-      {lowStockItems.length > 0 && (
-        <div className="card" style={{ marginBottom: 25, border: '1px solid #ff4b4b', background: 'rgba(255, 75, 75, 0.05)' }}>
-          <div style={{ padding: '12px 20px', borderBottom: '1px solid rgba(255, 75, 75, 0.2)', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <AlertTriangle size={20} color="#ff4b4b" />
-            <h3 style={{ fontSize: 16, color: '#ff4b4b' }}>Low Stock Alerts</h3>
-          </div>
-          <div className="table-wrap">
-            <table className="table-hover">
-              <thead>
-                <tr>
-                  <th style={{ color: '#ff4b4b' }}>Item Name</th>
-                  <th style={{ color: '#ff4b4b' }}>Current Stock</th>
-                  <th style={{ color: '#ff4b4b' }}>Threshold</th>
-                  <th style={{ color: '#ff4b4b', textAlign: 'right' }}>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {lowStockItems.map(item => (
-                  <tr key={item.id} style={{ borderLeft: '3px solid #ff4b4b' }}>
-                    <td style={{ fontWeight: 600 }}>{item.name}</td>
-                    <td style={{ fontWeight: 'bold' }}>{Number(item.quantity).toFixed(3)} {item.unit}</td>
-                    <td style={{ color: 'var(--text-muted)' }}>{Number(item.low_stock_threshold).toFixed(3)} {item.unit}</td>
-                    <td style={{ textAlign: 'right' }}>
-                      <span className="badge badge-danger" style={{ background: '#ff4b4b', color: 'white' }}>LOW</span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
       {/* Toolbar */}
       <div className="inventory-toolbar">
         <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
@@ -659,12 +654,66 @@ export default function StockManagement() {
         </div>
       </div>
 
+      {/* Stock Section Quick Navigation Bar */}
+      <div className="stock-nav-bar">
+        <button 
+          type="button"
+          className={`stock-nav-btn ${activeNavTab === 'remaining' ? 'active' : ''}`}
+          onClick={() => scrollToSection('remaining')}
+        >
+          <Database size={15} /> Remaining Stock ({stockItems.length})
+          {lowStockItems.length > 0 && (
+            <span className="badge badge-danger low-stock-pulse" style={{ padding: '2px 6px', fontSize: 10, marginLeft: 4 }}>
+              {lowStockItems.length} Low
+            </span>
+          )}
+        </button>
+        <button 
+          type="button"
+          className={`stock-nav-btn ${activeNavTab === 'today' ? 'active' : ''}`}
+          onClick={() => scrollToSection('today')}
+        >
+          <Clock size={15} /> Today Added Stock ({history.length})
+        </button>
+        <button 
+          type="button"
+          className={`stock-nav-btn ${activeNavTab === 'waste' ? 'active' : ''}`}
+          onClick={() => scrollToSection('waste')}
+        >
+          <MinusCircle size={15} /> Wastage ({wasteHistory.length})
+        </button>
+      </div>
+
       {/* Main Stock Table */}
-      <div className="card" style={{ padding: 0, marginBottom: 30 }}>
-        <div style={{ padding: '15px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Database size={18} color="var(--primary)" />
-          <h3 style={{ fontSize: 16 }}>Remaining Stock Inventory</h3>
+      <div className="card" ref={remainingRef} style={{ padding: 0, marginBottom: 30 }}>
+        <div style={{ padding: '15px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Database size={18} color="var(--primary)" />
+            <h3 style={{ fontSize: 16 }}>Remaining Stock Inventory</h3>
+          </div>
+          {lowStockItems.length > 0 && (
+            <span className="badge badge-danger low-stock-pulse" style={{ background: '#dc2626', color: 'white', padding: '4px 10px', fontSize: 11, borderRadius: 20 }}>
+              <AlertTriangle size={13} style={{ marginRight: 4 }} /> {lowStockItems.length} Low Stock Alert{lowStockItems.length > 1 ? 's' : ''}
+            </span>
+          )}
         </div>
+
+        {/* Low Stock Alert directly inside Remaining Stock section at the top */}
+        {lowStockItems.length > 0 && (
+          <div style={{ padding: '12px 20px', background: 'rgba(239, 68, 68, 0.08)', borderBottom: '1px solid rgba(239, 68, 68, 0.25)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#dc2626', fontSize: 13 }}>
+              <AlertTriangle size={18} color="#dc2626" className="low-stock-pulse" />
+              <span style={{ fontWeight: 700 }}>Low Stock Alert:</span>
+              <span style={{ fontWeight: 500, color: '#b91c1c' }}>
+                {lowStockItems.map(i => `${i.name} (${Number(i.quantity).toFixed(2)} ${i.unit})`).join(', ')}
+              </span>
+            </div>
+            <span style={{ fontSize: 12, color: '#dc2626', fontWeight: 600 }}>
+              Restock recommended
+            </span>
+          </div>
+        )}
+
         <div className="table-wrap">
           <table>
             <thead>
@@ -690,12 +739,31 @@ export default function StockManagement() {
                 : filteredItems.map(item => {
                     const isLow = parseFloat(item.quantity) <= parseFloat(item.low_stock_threshold) && parseFloat(item.low_stock_threshold) > 0;
                     return (
-                      <tr key={item.id} style={isLow ? { background: 'rgba(255, 75, 75, 0.05)' } : {}}>
-                        <td style={{ fontWeight: 600 }}>{item.name}</td>
+                      <tr 
+                        key={item.id} 
+                        style={isLow ? { background: 'rgba(239, 68, 68, 0.06)', borderLeft: '3px solid #dc2626' } : {}}
+                      >
+                        <td style={{ fontWeight: 600, color: isLow ? '#dc2626' : 'inherit' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            {item.name}
+                            {item.enable_auto_deduct === false && (
+                              <span className="badge badge-warning" style={{ fontSize: 10, padding: '1px 6px' }} title="Manual Stock Deduction Only">
+                                Manual
+                              </span>
+                            )}
+                          </div>
+                        </td>
                         <td><span className="badge badge-info">{item.unit}</span></td>
-                        <td style={{ fontWeight: 'bold', color: isLow ? '#ff4b4b' : 'var(--text-main)' }}>
+                        <td style={{ fontWeight: 'bold', color: isLow ? '#dc2626' : 'var(--text-main)' }}>
                           {Number(item.quantity).toFixed(3)} {item.unit}
-                          {isLow && <AlertTriangle size={14} style={{ marginLeft: 6, display: 'inline' }} color="#ff4b4b" />}
+                          {isLow && (
+                            <span 
+                              className="badge badge-danger low-stock-pulse" 
+                              style={{ marginLeft: 8, fontSize: 10, background: '#dc2626', color: 'white', padding: '2px 8px', borderRadius: 12, verticalAlign: 'middle' }}
+                            >
+                              <AlertTriangle size={11} style={{ marginRight: 3 }} /> LOW STOCK
+                            </span>
+                          )}
                         </td>
                         <td style={{ color: 'var(--text-muted)' }}>
                           {item.low_stock_threshold > 0 ? `${Number(item.low_stock_threshold).toFixed(3)} ${item.unit}` : 'Not set'}
@@ -724,7 +792,7 @@ export default function StockManagement() {
       </div>
 
       {/* Today's Stock History */}
-      <div className="card" style={{ padding: 0 }}>
+      <div className="card" ref={todayRef} style={{ padding: 0 }}>
         <div style={{ padding: '15px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10 }}>
           <Clock size={18} color="var(--green)" />
           <h3 style={{ fontSize: 16 }}>Today's Stock Added</h3>
@@ -1107,6 +1175,26 @@ export default function StockManagement() {
                 </small>
               </div>
 
+              {/* Automatic Stock Deduction Control */}
+              <div style={{ marginBottom: 20, padding: '12px 14px', background: 'var(--surface-2, #f8fafc)', borderRadius: 8, border: '1px solid var(--border, #e2e8f0)' }}>
+                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', margin: 0 }}>
+                  <div>
+                    <span style={{ fontWeight: 600, fontSize: 13, display: 'block' }}>Automatic Stock Deduction</span>
+                    <small style={{ color: 'var(--text-muted)', display: 'block', marginTop: 2, fontSize: 12 }}>
+                      {formData.enable_auto_deduct 
+                        ? 'Deducts automatically when orders are placed in POS' 
+                        : 'Excluded from automatic deduction (tracked manually in Manual Consumption)'}
+                    </small>
+                  </div>
+                  <input 
+                    type="checkbox"
+                    checked={formData.enable_auto_deduct}
+                    onChange={e => setFormData({ ...formData, enable_auto_deduct: e.target.checked })}
+                    style={{ width: 18, height: 18, cursor: 'pointer' }}
+                  />
+                </label>
+              </div>
+
               <div className="modal-footer" style={{ borderTop: 'none', padding: '10px 0 0 0' }}>
                 <button type="button" className="btn btn-secondary" onClick={handleCloseModal}>
                   Cancel
@@ -1173,7 +1261,7 @@ export default function StockManagement() {
       {/* ============================================================== */}
       {/* WASTE / MINUS STOCK HISTORY                                    */}
       {/* ============================================================== */}
-      <div className="card" style={{ padding: 0, marginTop: 30 }}>
+      <div className="card" ref={wasteRef} style={{ padding: 0, marginTop: 30 }}>
         <div style={{ padding: '15px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10 }}>
           <Info size={18} color="var(--orange)" />
           <h3 style={{ fontSize: 16 }}>Waste & Deducted Stock History (Last 30 Days)</h3>

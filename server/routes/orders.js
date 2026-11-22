@@ -51,14 +51,21 @@ async function deductStock(orderId, client) {
 
     // Fetch recipes for this item
     const recipeQuery = await client.query(
-      `SELECT id, stock_id, quantity_used, size_label, COALESCE(deduct_stock, true) as deduct_stock 
-       FROM recipes 
-       WHERE item_id = $1`,
+      `SELECT r.id, r.stock_id, r.quantity_used, r.size_label, 
+              COALESCE(r.deduct_stock, true) as deduct_stock,
+              COALESCE(s.enable_auto_deduct, true) as enable_auto_deduct
+       FROM recipes r
+       JOIN stock s ON r.stock_id = s.id
+       WHERE r.item_id = $1`,
       [item.item_id]
     );
 
     // Filter matching ingredients by size
     const applicable = recipeQuery.rows.filter(r => {
+      // Exclude items where auto stock deduction is disabled
+      if (r.enable_auto_deduct === false) {
+        return false;
+      }
       // In custom_item_wise, check ingredient level toggle
       if (policy === 'custom_item_wise' && !r.deduct_stock) {
         return false;
@@ -219,7 +226,17 @@ async function returnStock(orderId, client) {
 
 // POST create order atomically
 router.post('/', authenticateToken, async (req, res) => {
-  const { items, subtotal, tax, grand_total, payment_method, customer_name, customer_phone, customer_address, discount, client_order_id, order_type, table_number, order_taker, delivery_boy, order_note } = req.body;
+  const { 
+    items, subtotal, tax, grand_total, payment_method, customer_name, 
+    customer_phone, customer_address, discount, client_order_id, 
+    order_type, table_number, order_taker, delivery_boy, order_note,
+    khata_customer_id, discount_details
+  } = req.body;
+
+  // Khata Payment Validation: Must select an active Khata customer
+  if (payment_method === 'Khata' && !khata_customer_id) {
+    return res.status(400).json({ error: 'Please select a registered Khata customer to confirm a Khata order.' });
+  }
 
   // Strict Discount & Order Amount Security Validation
   const numDiscount = parseFloat(discount) || 0;
@@ -308,11 +325,23 @@ router.post('/', authenticateToken, async (req, res) => {
       }
     }
 
-    // Insert order
+    // Insert order with khata_customer_id and discount_details
     const orderResult = await client.query(
-      `INSERT INTO orders (subtotal, tax, grand_total, status, customer_name, customer_phone, customer_address, discount, client_order_id, cancel_requested, cancel_reason, slip_number, is_edited, order_type, table_number, order_taker, delivery_boy, order_note) 
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, FALSE, NULL, $10, FALSE, $11, $12, $13, $14, $15) RETURNING *`,
-      [subtotal, tax, grand_total, status, customer_name || null, customer_phone || null, customer_address || null, discount || 0, client_order_id || null, slipNumber, order_type || 'Delivery / Takeaway', table_number || null, order_taker || null, delivery_boy || null, order_note || null]
+      `INSERT INTO orders (
+        subtotal, tax, grand_total, status, customer_name, customer_phone, 
+        customer_address, discount, client_order_id, cancel_requested, cancel_reason, 
+        slip_number, is_edited, order_type, table_number, order_taker, delivery_boy, 
+        order_note, khata_customer_id, discount_details
+      ) 
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, FALSE, NULL, $10, FALSE, $11, $12, $13, $14, $15, $16, $17) 
+      RETURNING *`,
+      [
+        subtotal, tax, grand_total, status, customer_name || null, customer_phone || null, 
+        customer_address || null, discount || 0, client_order_id || null, slipNumber, 
+        order_type || 'Delivery / Takeaway', table_number || null, order_taker || null, 
+        delivery_boy || null, order_note || null, khata_customer_id ? parseInt(khata_customer_id) : null,
+        discount_details ? JSON.stringify(discount_details) : '{}'
+      ]
     );
     const order = orderResult.rows[0];
 
@@ -331,6 +360,37 @@ router.post('/', authenticateToken, async (req, res) => {
        VALUES ($1, $2, $3)`,
       [order.id, payment_method || 'Cash', grand_total]
     );
+
+    // If Khata: Update customer account and record credit transaction
+    if (payment_method === 'Khata' && khata_customer_id) {
+      const custLock = await client.query('SELECT * FROM khata_customers WHERE id = $1 FOR UPDATE', [khata_customer_id]);
+      if (custLock.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'Selected Khata customer not found.' });
+      }
+      const cust = custLock.rows[0];
+      const newBalance = (parseFloat(cust.balance) || 0) + parseFloat(grand_total);
+      const newCredit = (parseFloat(cust.total_credit) || 0) + parseFloat(grand_total);
+
+      await client.query(
+        'UPDATE khata_customers SET balance = $1, total_credit = $2, updated_at = NOW() WHERE id = $3',
+        [newBalance, newCredit, khata_customer_id]
+      );
+
+      await client.query(`
+        INSERT INTO khata_transactions (
+          customer_id, order_id, type, amount, balance_after, payment_method, notes, recorded_by
+        )
+        VALUES ($1, $2, 'Credit', $3, $4, 'Khata', $5, $6)
+      `, [
+        khata_customer_id,
+        order.id,
+        parseFloat(grand_total),
+        newBalance,
+        `Order #${slipNumber || order.id}`,
+        req.user?.username || 'Staff'
+      ]);
+    }
 
     // Deduct stock if order is Completed
     if (status === 'Completed') {
@@ -481,30 +541,71 @@ router.patch('/:id/status', authenticateToken, async (req, res) => {
 
 // PATCH pay held order
 router.patch('/:id/pay', authenticateToken, async (req, res) => {
-  const { payment_method } = req.body;
-  if (!['Cash', 'Card', 'Online'].includes(payment_method)) {
+  const { payment_method, khata_customer_id } = req.body;
+  const validMethods = ['Cash', 'Card', 'Credit', 'Online', 'Khata'];
+  if (!validMethods.includes(payment_method)) {
     return res.status(400).json({ error: 'Invalid payment method' });
   }
+
+  if (payment_method === 'Khata' && !khata_customer_id) {
+    return res.status(400).json({ error: 'Please select a registered Khata customer to confirm this order.' });
+  }
+
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     
     // Update order status to Completed
     const orderResult = await client.query(
-      `UPDATE orders SET status = 'Completed' WHERE id = $1 RETURNING *`,
-      [req.params.id]
+      `UPDATE orders 
+       SET status = 'Completed',
+           khata_customer_id = COALESCE($1, khata_customer_id)
+       WHERE id = $2 RETURNING *`,
+      [khata_customer_id ? parseInt(khata_customer_id) : null, req.params.id]
     );
     
     if (orderResult.rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Order not found' });
     }
+    const order = orderResult.rows[0];
     
-    // Update transaction to Cash/Card
+    // Update transaction
     await client.query(
       `UPDATE transactions SET payment_method = $1 WHERE order_id = $2`,
       [payment_method, req.params.id]
     );
+
+    // If Khata: update customer balance and record transaction
+    const targetCustId = khata_customer_id || order.khata_customer_id;
+    if (payment_method === 'Khata' && targetCustId) {
+      const custLock = await client.query('SELECT * FROM khata_customers WHERE id = $1 FOR UPDATE', [targetCustId]);
+      if (custLock.rows.length > 0) {
+        const cust = custLock.rows[0];
+        const grandTotal = parseFloat(order.grand_total) || 0;
+        const newBalance = (parseFloat(cust.balance) || 0) + grandTotal;
+        const newCredit = (parseFloat(cust.total_credit) || 0) + grandTotal;
+
+        await client.query(
+          'UPDATE khata_customers SET balance = $1, total_credit = $2, updated_at = NOW() WHERE id = $3',
+          [newBalance, newCredit, targetCustId]
+        );
+
+        await client.query(`
+          INSERT INTO khata_transactions (
+            customer_id, order_id, type, amount, balance_after, payment_method, notes, recorded_by
+          )
+          VALUES ($1, $2, 'Credit', $3, $4, 'Khata', $5, $6)
+        `, [
+          targetCustId,
+          order.id,
+          grandTotal,
+          newBalance,
+          `Order #${order.slip_number || order.id}`,
+          req.user?.username || 'Staff'
+        ]);
+      }
+    }
     
     // Deduct stock now that it's paid/completed
     await deductStock(req.params.id, client);

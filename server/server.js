@@ -108,6 +108,9 @@ app.use('/api/recipes', require('./routes/recipes'));
 app.use('/api/support', require('./routes/support'));
 app.use('/api/settings', require('./routes/settings'));
 app.use('/api/closings', require('./routes/closings'));
+app.use('/api/expenses', require('./routes/expenses'));
+app.use('/api/khata', require('./routes/khata'));
+app.use('/api/production-cost', require('./routes/productionCost'));
 
 // Health check
 app.get('/api/health', (req, res) => {

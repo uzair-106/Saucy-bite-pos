@@ -31,7 +31,8 @@ import {
   Check,
   Plus,
   Settings as SettingsIcon,
-  GripVertical
+  GripVertical,
+  BookOpen
 } from 'lucide-react'
 import {
   savePendingOrder,
@@ -87,6 +88,10 @@ export default function POS() {
 
   const [paymentMethod, setPaymentMethod] = useState('Cash')
   const [holdPaymentMethod, setHoldPaymentMethod] = useState('Cash')
+  const [khataCustomers, setKhataCustomers] = useState([])
+  const [selectedKhataCustomer, setSelectedKhataCustomer] = useState(null)
+  const [khataCustomerSearch, setKhataCustomerSearch] = useState('')
+  const [calculatedDiscountDetails, setCalculatedDiscountDetails] = useState(null)
   const [sizeModalItem, setSizeModalItem] = useState(null)
   const [sizeModalSelected, setSizeModalSelected] = useState(null)
   const [confirmModal, setConfirmModal] = useState(false)
@@ -414,10 +419,18 @@ export default function POS() {
       setCompleteReceivedAmount('')
       return
     }
+    const targetCustId = completePaymentMethod === 'Khata' ? (selectedKhataCustomer?.id || orderToComplete.khata_customer_id) : null
+    if (completePaymentMethod === 'Khata' && !targetCustId) {
+      toast.error('Please select a registered Khata customer to complete on Khata.')
+      return
+    }
     setProcessing(true)
     setActiveAction(shouldPrint ? 'complete_print' : 'complete')
     try {
-      await axios.patch(`/api/orders/${orderToComplete.id}/pay`, { payment_method: completePaymentMethod })
+      await axios.patch(`/api/orders/${orderToComplete.id}/pay`, { 
+        payment_method: completePaymentMethod,
+        khata_customer_id: targetCustId
+      })
       toast.success('Order Completed successfully')
       
       // Print thermal slip if requested
@@ -647,9 +660,11 @@ export default function POS() {
     fetchPrintSettings()
   }, [fetchPosSettings])
 
-  // Handle system-wide auto-discount settings when opening confirm modal
+  // Handle system-wide auto-discount settings & active Khata customers when opening confirm modal
   useEffect(() => {
     if (confirmModal) {
+      fetchKhataCustomers()
+
       const applySettings = (settings) => {
         if (!settings) return
         if (settings.enableAutoDiscount && settings.defaultDiscountPercent > 0) {
@@ -673,6 +688,79 @@ export default function POS() {
       })
     }
   }, [confirmModal, subtotal, setCustomerInfo, fetchPosSettings])
+
+  const fetchKhataCustomers = async () => {
+    try {
+      const res = await axios.get('/api/khata/active-customers')
+      setKhataCustomers(res.data || [])
+    } catch (err) {
+      console.error('Failed to load active khata customers:', err)
+    }
+  }
+
+  const removeKhataDiscount = () => {
+    setSelectedKhataCustomer(null)
+    setKhataCustomerSearch('')
+    if (calculatedDiscountDetails) {
+      setCalculatedDiscountDetails(null)
+      setDiscountMode('percent')
+      setDiscountVal('')
+      setCustomerInfo(prev => ({
+        ...prev,
+        discount: ''
+      }))
+      toast.info('Khata customer and discount removed.')
+    }
+  }
+
+  const handleSelectKhataCustomer = async (cust) => {
+    setSelectedKhataCustomer(cust)
+    if (!cust) {
+      if (calculatedDiscountDetails) {
+        setCalculatedDiscountDetails(null)
+        setDiscountMode('percent')
+        setDiscountVal('')
+        setCustomerInfo(prev => ({ ...prev, discount: '' }))
+        toast.info('Khata discount removed.')
+      }
+      return
+    }
+
+    setCustomerInfo(prev => ({
+      ...prev,
+      name: cust.name,
+      phone: cust.phone,
+      address: cust.address || prev.address
+    }))
+
+    try {
+      const payload = {
+        customer_id: cust.id,
+        items: cart.map(c => ({ id: c.id, name: c.name, qty: c.qty, price: c.price }))
+      }
+      const res = await axios.post('/api/khata/calculate-discount', payload)
+      if (res.data?.success && res.data.totalDiscount > 0) {
+        setCalculatedDiscountDetails(res.data)
+        setDiscountMode('amount')
+        setDiscountVal(res.data.totalDiscount.toString())
+        setCustomerInfo(prev => ({ ...prev, discount: res.data.totalDiscount }))
+        toast.success(`Applied ${res.data.discountMode === 'custom' ? 'Customer Discount' : (res.data.packageName || 'Discount')}: -Rs ${res.data.totalDiscount.toFixed(2)}`)
+      } else {
+        setCalculatedDiscountDetails(null)
+        setDiscountMode('percent')
+        setDiscountVal('')
+        setCustomerInfo(prev => ({ ...prev, discount: '' }))
+      }
+    } catch (err) {
+      console.error('Error calculating khata customer discount:', err)
+    }
+  }
+
+  const filteredKhataCustomers = (khataCustomers || []).filter(c => {
+    if (!khataCustomerSearch) return true
+    const term = khataCustomerSearch.toLowerCase()
+    return (c.name && c.name.toLowerCase().includes(term)) || (c.phone && c.phone.includes(term))
+  })
 
   // Keep percentage discount updated if subtotal changes while modal is open
   useEffect(() => {
@@ -736,6 +824,15 @@ export default function POS() {
 
   const submitOrder = async (method = paymentMethod, shouldPrint = true) => {
     if (cart.length === 0) return
+
+    const effectiveMethod = method === 'Hold' ? holdPaymentMethod : method;
+    if (effectiveMethod === 'Khata' && !selectedKhataCustomer) {
+      toast.error('Please select a registered Khata customer to confirm order on Khata.')
+      setProcessing(false)
+      setActiveAction(null)
+      return
+    }
+
     const finalDiscount = parseFloat(customerInfo.discount) || 0;
     if (finalDiscount < 0) {
       toast.error('Discount cannot be negative.');
@@ -771,7 +868,9 @@ export default function POS() {
         table_number: customerInfo.tableNumber,
         order_taker: customerInfo.orderTaker,
         delivery_boy: customerInfo.deliveryBoy,
-        order_note: customerInfo.orderNote
+        order_note: customerInfo.orderNote,
+        khata_customer_id: selectedKhataCustomer ? selectedKhataCustomer.id : null,
+        discount_details: calculatedDiscountDetails
       }
 
       let res;
@@ -825,6 +924,9 @@ export default function POS() {
       setIsCartOpen(false)
       window.history.replaceState({}, '', '/pos')
       setPaymentMethod('Cash')
+      setSelectedKhataCustomer(null)
+      setKhataCustomerSearch('')
+      setCalculatedDiscountDetails(null)
       setConfirmModal(false)
       setDiscountVal('')
       setReceivedAmount('')
@@ -2052,34 +2154,151 @@ export default function POS() {
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
                         <label style={{ fontSize: 12, fontWeight: 'bold', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>Hold Type:</label>
                         <div style={{ display: 'flex', gap: 6, flex: 1, overflowX: 'auto', paddingBottom: 2 }}>
-                          <button className={`btn btn-sm ${holdPaymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} onClick={() => setHoldPaymentMethod('Cash')}>
+                          <button 
+                            type="button"
+                            className={`btn btn-sm ${holdPaymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`} 
+                            style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} 
+                            onClick={() => { setHoldPaymentMethod('Cash'); removeKhataDiscount(); }}
+                          >
                             <Banknote size={14} /> Cash
                           </button>
-                          <button className={`btn btn-sm ${holdPaymentMethod === 'Online' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} onClick={() => setHoldPaymentMethod('Online')}>
+                          <button 
+                            type="button"
+                            className={`btn btn-sm ${holdPaymentMethod === 'Online' ? 'btn-primary' : 'btn-secondary'}`} 
+                            style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} 
+                            onClick={() => { setHoldPaymentMethod('Online'); removeKhataDiscount(); }}
+                          >
                             <CreditCard size={14} /> Online
                           </button>
-                          <button className={`btn btn-sm ${holdPaymentMethod === 'Pending' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} onClick={() => setHoldPaymentMethod('Pending')}>
+                          <button 
+                            type="button"
+                            className={`btn btn-sm ${holdPaymentMethod === 'Pending' ? 'btn-primary' : 'btn-secondary'}`} 
+                            style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} 
+                            onClick={() => { setHoldPaymentMethod('Pending'); removeKhataDiscount(); }}
+                          >
                             <Clock size={14} /> Pending
+                          </button>
+                          <button 
+                            type="button"
+                            className={`btn btn-sm ${holdPaymentMethod === 'Khata' ? 'btn-primary' : 'btn-secondary'}`} 
+                            style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} 
+                            onClick={() => { setHoldPaymentMethod('Khata'); fetchKhataCustomers(); }}
+                          >
+                            <BookOpen size={14} /> Khata
                           </button>
                         </div>
                       </div>
                     )}
                     
                     {paymentMethod !== 'Hold' && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-                        <label style={{ fontSize: 12, fontWeight: 'bold', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>Payment Method:</label>
-                        <div style={{ display: 'flex', gap: 6, flex: 1 }}>
-                          <button className={`btn btn-sm ${paymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: 1, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} onClick={() => setPaymentMethod('Cash')}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                        <label style={{ fontSize: 12, fontWeight: 'bold', color: 'var(--text-secondary)' }}>Payment Method:</label>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                          <button 
+                            type="button" 
+                            className={`btn btn-sm ${paymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`} 
+                            style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }} 
+                            onClick={() => { setPaymentMethod('Cash'); removeKhataDiscount(); }}
+                          >
                             <Banknote size={14} /> Cash
                           </button>
-                          <button className={`btn btn-sm ${paymentMethod === 'Online' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: 1, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} onClick={() => setPaymentMethod('Online')}>
-                            <CreditCard size={14} /> Online
+                          <button 
+                            type="button" 
+                            className={`btn btn-sm ${paymentMethod === 'Card' || paymentMethod === 'Online' ? 'btn-primary' : 'btn-secondary'}`} 
+                            style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }} 
+                            onClick={() => { setPaymentMethod('Card'); removeKhataDiscount(); }}
+                          >
+                            <CreditCard size={14} /> Card
+                          </button>
+                          <button 
+                            type="button" 
+                            className={`btn btn-sm ${paymentMethod === 'Credit' ? 'btn-primary' : 'btn-secondary'}`} 
+                            style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }} 
+                            onClick={() => { setPaymentMethod('Credit'); removeKhataDiscount(); }}
+                          >
+                            <CreditCard size={14} /> Credit
+                          </button>
+                          <button 
+                            type="button" 
+                            className={`btn btn-sm ${paymentMethod === 'Khata' ? 'btn-primary' : 'btn-secondary'}`} 
+                            style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }} 
+                            onClick={() => { setPaymentMethod('Khata'); fetchKhataCustomers(); }}
+                          >
+                            <BookOpen size={14} /> Khata
                           </button>
                         </div>
                       </div>
                     )}
 
-                    {(paymentMethod !== 'Hold' || (paymentMethod === 'Hold' && (holdPaymentMethod === 'Cash' || holdPaymentMethod === 'Online'))) && (
+                    {((paymentMethod === 'Hold' && holdPaymentMethod === 'Khata') || paymentMethod === 'Khata') && (
+                      <div style={{ marginBottom: 10, background: '#f0fdf4', padding: '10px 12px', borderRadius: 8, border: '1px solid #bbf7d0' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                          <span style={{ fontSize: 12, fontWeight: 'bold', color: '#166534', display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <BookOpen size={14} /> Select Khata Customer *
+                          </span>
+                          {selectedKhataCustomer && (
+                            <span style={{ fontSize: 11, background: '#dcfce7', color: '#15803d', padding: '2px 6px', borderRadius: 4, fontWeight: 'bold' }}>
+                              Balance: {CURRENCY}{parseFloat(selectedKhataCustomer.balance ?? selectedKhataCustomer.current_balance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Customer Search / Dropdown */}
+                        <div style={{ marginBottom: 6 }}>
+                          <input
+                            type="text"
+                            className="form-control"
+                            placeholder="Type to search name or mobile..."
+                            value={khataCustomerSearch}
+                            onChange={(e) => setKhataCustomerSearch(e.target.value)}
+                            style={{ padding: '4px 8px', fontSize: 12, marginBottom: 4 }}
+                          />
+                          <select
+                            className="form-control"
+                            value={selectedKhataCustomer?.id || ''}
+                            onChange={(e) => {
+                              const found = khataCustomers.find(c => c.id === parseInt(e.target.value))
+                              handleSelectKhataCustomer(found || null)
+                            }}
+                            style={{ padding: '6px 8px', fontSize: 12, fontWeight: 500 }}
+                          >
+                            <option value="">-- Choose Khata Customer ({filteredKhataCustomers.length}) --</option>
+                            {filteredKhataCustomers.map(c => (
+                              <option key={c.id} value={c.id}>
+                                {c.name} ({c.phone}) - Bal: {CURRENCY}{parseFloat(c.balance ?? c.current_balance ?? 0).toFixed(0)} {c.package_name ? `[${c.package_name}]` : (c.default_discount > 0 ? `[${c.default_discount}%]` : '')}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {selectedKhataCustomer ? (
+                          <div style={{ fontSize: 11, color: '#166534', background: '#ffffff', padding: '6px 8px', borderRadius: 6, border: '1px solid #bbf7d0' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <div><strong>Linked Account:</strong> {selectedKhataCustomer.name} ({selectedKhataCustomer.phone})</div>
+                              <button 
+                                type="button" 
+                                className="btn btn-xs btn-secondary" 
+                                style={{ padding: '1px 6px', fontSize: 10, color: '#b91c1c' }}
+                                onClick={() => handleSelectKhataCustomer(null)}
+                              >
+                                Clear
+                              </button>
+                            </div>
+                            {calculatedDiscountDetails && (
+                              <div style={{ marginTop: 2, color: '#047857', fontWeight: 600 }}>
+                                <strong>Discount:</strong> {calculatedDiscountDetails.rule_name || calculatedDiscountDetails.packageName || 'Khata Discount'} (-{CURRENCY}{parseFloat(calculatedDiscountDetails.totalDiscount || 0).toFixed(2)})
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: 11, color: '#b91c1c', fontWeight: 500 }}>
+                            * Select an active Khata customer before confirming this credit order.
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {!((paymentMethod === 'Hold' && holdPaymentMethod === 'Khata') || paymentMethod === 'Khata') && (paymentMethod !== 'Hold' || (paymentMethod === 'Hold' && (holdPaymentMethod === 'Cash' || holdPaymentMethod === 'Online'))) && (
                       <>
                         {/* Cash Received & Change Calculator */}
                         <div style={{ marginBottom: 8, background: 'var(--surface-2, #f8f9fa)', padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border-color, #e0e0e0)' }}>
@@ -2218,19 +2437,46 @@ export default function POS() {
               </div>
               
               <label style={{ display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 'bold', color: 'var(--text-secondary)' }}>Payment Method:</label>
-              <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-                <button className={`btn ${completePaymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: 1, display: 'flex', gap: 6, justifyContent: 'center' }} onClick={() => setCompletePaymentMethod('Cash')}>
-                  <Banknote size={16} /> Cash
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, marginBottom: 16 }}>
+                <button type="button" className={`btn btn-sm ${completePaymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`} style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }} onClick={() => setCompletePaymentMethod('Cash')}>
+                  <Banknote size={14} /> Cash
                 </button>
-                <button className={`btn ${completePaymentMethod === 'Online' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: 1, display: 'flex', gap: 6, justifyContent: 'center' }} onClick={() => setCompletePaymentMethod('Online')}>
-                  <CreditCard size={16} /> Online
+                <button type="button" className={`btn btn-sm ${completePaymentMethod === 'Online' ? 'btn-primary' : 'btn-secondary'}`} style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }} onClick={() => setCompletePaymentMethod('Online')}>
+                  <CreditCard size={14} /> Online
                 </button>
-                <button className={`btn ${completePaymentMethod === 'Pending' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: 1, display: 'flex', gap: 6, justifyContent: 'center' }} onClick={() => setCompletePaymentMethod('Pending')}>
-                  <Clock size={16} /> Pending
+                <button type="button" className={`btn btn-sm ${completePaymentMethod === 'Pending' ? 'btn-primary' : 'btn-secondary'}`} style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }} onClick={() => setCompletePaymentMethod('Pending')}>
+                  <Clock size={14} /> Pending
+                </button>
+                <button type="button" className={`btn btn-sm ${completePaymentMethod === 'Khata' ? 'btn-primary' : 'btn-secondary'}`} style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }} onClick={() => { setCompletePaymentMethod('Khata'); fetchKhataCustomers(); }}>
+                  <BookOpen size={14} /> Khata
                 </button>
               </div>
 
-              {completePaymentMethod !== 'Pending' && (
+              {completePaymentMethod === 'Khata' && (
+                <div style={{ marginBottom: 16, background: '#f0fdf4', padding: 12, borderRadius: 8, border: '1px solid #bbf7d0' }}>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 'bold', color: '#166534', marginBottom: 6 }}>
+                    Select Khata Customer:
+                  </label>
+                  <select
+                    className="form-control"
+                    value={selectedKhataCustomer?.id || orderToComplete.khata_customer_id || ''}
+                    onChange={(e) => {
+                      const found = khataCustomers.find(c => c.id === parseInt(e.target.value))
+                      setSelectedKhataCustomer(found || null)
+                    }}
+                    style={{ fontSize: 13 }}
+                  >
+                    <option value="">-- Choose Khata Customer --</option>
+                    {khataCustomers.map(c => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.phone}) - Bal: {CURRENCY}{parseFloat(c.balance ?? c.current_balance ?? 0).toFixed(0)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {completePaymentMethod !== 'Pending' && completePaymentMethod !== 'Khata' && (
                 <div style={{ marginBottom: 16, background: '#f0f4f9', padding: 12, borderRadius: 8, border: '1px solid #d0e0f0' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                     <label style={{ fontSize: 13, fontWeight: 'bold' }}>Cash Received ({CURRENCY}):</label>

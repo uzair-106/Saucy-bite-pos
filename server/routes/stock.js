@@ -53,7 +53,7 @@ router.post('/alerts/:id/clear', authenticateToken, async (req, res) => {
 // GET all stock items
 router.get('/', authenticateToken, async (req, res) => {
   try {
-    const result = await pool.query('SELECT * FROM stock ORDER BY name ASC');
+    const result = await pool.query('SELECT * FROM stock ORDER BY created_at DESC, id DESC');
     res.json(result.rows);
   } catch (error) {
     console.error('Error fetching stock:', error);
@@ -63,16 +63,17 @@ router.get('/', authenticateToken, async (req, res) => {
 
 // CREATE stock item (Single - No pricing required)
 router.post('/', async (req, res) => {
-  const { name, unit, low_stock_threshold } = req.body;
+  const { name, unit, low_stock_threshold, enable_auto_deduct } = req.body;
   if (!name || !name.trim() || !unit) {
     return res.status(400).json({ error: 'Item Name and Unit are required' });
   }
 
   try {
     const threshold = parseFloat(low_stock_threshold) || 0;
+    const autoDeduct = enable_auto_deduct !== undefined ? Boolean(enable_auto_deduct) : true;
     const result = await pool.query(
-      'INSERT INTO stock (name, unit, low_stock_threshold, quantity, price_per_unit) VALUES ($1, $2, $3, 0, 0) RETURNING *',
-      [name.trim(), unit.trim(), threshold]
+      'INSERT INTO stock (name, unit, low_stock_threshold, quantity, price_per_unit, enable_auto_deduct) VALUES ($1, $2, $3, 0, 0, $4) RETURNING *',
+      [name.trim(), unit.trim(), threshold, autoDeduct]
     );
     res.status(201).json(result.rows[0]);
   } catch (error) {
@@ -151,7 +152,7 @@ router.post('/bulk', async (req, res) => {
 // UPDATE stock item
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { name, unit, low_stock_threshold, quantity, price_per_unit } = req.body;
+  const { name, unit, low_stock_threshold, quantity, price_per_unit, enable_auto_deduct } = req.body;
 
   try {
     const checkItem = await pool.query('SELECT * FROM stock WHERE id = $1', [id]);
@@ -166,14 +167,16 @@ router.put('/:id', async (req, res) => {
            low_stock_threshold = COALESCE($3, low_stock_threshold),
            quantity = COALESCE($4, quantity), 
            price_per_unit = COALESCE($5, price_per_unit),
+           enable_auto_deduct = COALESCE($6, enable_auto_deduct),
            updated_at = NOW()
-       WHERE id = $6 RETURNING *`,
+       WHERE id = $7 RETURNING *`,
       [
         name ? name.trim() : null,
         unit ? unit.trim() : null,
         low_stock_threshold !== undefined ? parseFloat(low_stock_threshold) : null,
         quantity !== undefined ? parseFloat(quantity) : null,
         price_per_unit !== undefined ? parseFloat(price_per_unit) : null,
+        enable_auto_deduct !== undefined ? Boolean(enable_auto_deduct) : null,
         id
       ]
     );

@@ -38,6 +38,17 @@ const DEFAULT_PRINTER_SETTINGS = {
   printer_port: 9100
 };
 
+// Default Expenses and Khata Settings
+const DEFAULT_EXPENSES_SETTINGS = {
+  enable_salary: true,
+  enable_manual_production_cost: true,
+  enable_auto_production_cost: false,
+  roles_expenses_edit: ['Admin', 'Developer'],
+  roles_khata_access: ['Admin', 'Operator', 'Developer'],
+  roles_khata_manage: ['Admin', 'Developer'],
+  roles_discount_manage: ['Admin', 'Developer']
+};
+
 // GET setting by key
 router.get('/:key', async (req, res) => {
   try {
@@ -49,6 +60,9 @@ router.get('/:key', async (req, res) => {
       }
       if (key === 'printer_settings') {
         return res.json({ success: true, value: DEFAULT_PRINTER_SETTINGS });
+      }
+      if (key === 'expenses_settings') {
+        return res.json({ success: true, value: DEFAULT_EXPENSES_SETTINGS });
       }
       if (key === 'single_item_click_behavior') {
         return res.json({ success: true, value: 'direct' });
@@ -67,6 +81,8 @@ router.get('/:key', async (req, res) => {
       val = { ...DEFAULT_PRINT_SLIP_SETTINGS, ...val };
     } else if (key === 'printer_settings') {
       val = { ...DEFAULT_PRINTER_SETTINGS, ...val };
+    } else if (key === 'expenses_settings') {
+      val = { ...DEFAULT_EXPENSES_SETTINGS, ...val };
     } else if (key === 'single_item_click_behavior') {
       val = val?.behavior || val || 'direct';
     } else if (key === 'duplicate_item_protection') {

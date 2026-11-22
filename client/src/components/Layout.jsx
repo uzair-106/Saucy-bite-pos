@@ -36,7 +36,9 @@ import {
   Printer, 
   ChevronUp, 
   User,
-  ArrowRight
+  ArrowRight,
+  DollarSign,
+  BookOpen
 } from 'lucide-react'
 
 const navGroups = [
@@ -51,6 +53,13 @@ const navGroups = [
     ]
   },
   {
+    title: 'Finance & Accounts',
+    items: [
+      { to: '/expenses', icon: <DollarSign size={18} strokeWidth={2.2} />, label: 'Expenses', roles: ['Admin', 'Operator'] },
+      { to: '/khata', icon: <BookOpen size={18} strokeWidth={2.2} />, label: 'Khata / Credit', roles: ['Admin', 'Operator'] },
+    ]
+  },
+  {
     title: 'Reports',
     items: [
       { to: '/sales-item', icon: <ClipboardList size={18} strokeWidth={2.2} />, label: 'Sales Item & Revenue', roles: ['Admin'] },
@@ -61,8 +70,9 @@ const navGroups = [
     title: 'Item Management',
     items: [
       { to: '/inventory', icon: <PlusCircle size={18} strokeWidth={2.2} />, label: 'Add Item' },
-      { to: '/stock-management', icon: <Database size={18} strokeWidth={2.2} />, label: 'Stock Mangement', roles: ['Admin'] },
-      { to: '/product-cost', icon: <Package size={18} strokeWidth={2.2} />, label: 'Inventory Management', roles: ['Admin'] },
+      { to: '/stock-management', icon: <Database size={18} strokeWidth={2.2} />, label: 'Stock Management', roles: ['Admin'] },
+      { to: '/manual-production-cost', icon: <Calculator size={18} strokeWidth={2.2} />, label: 'Production Cost', roles: ['Admin'] },
+      { to: '/product-cost', icon: <Package size={18} strokeWidth={2.2} />, label: 'Inventory Costing', roles: ['Admin'] },
     ]
   }
 ]

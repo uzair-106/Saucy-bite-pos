@@ -15,6 +15,9 @@ import SalesItem from './pages/SalesItem'
 import CancelRequests from './pages/CancelRequests'
 import StockManagement from './pages/StockManagement'
 import ProductCostManagement from './pages/ProductCostManagement'
+import Expenses from './pages/Expenses'
+import Khata from './pages/Khata'
+import ManualProductionCost from './pages/ManualProductionCost'
 import PrintSlipSettings from './pages/PrintSlipSettings'
 import HelpSupport from './pages/HelpSupport'
 import { POSProvider } from './contexts/POSContext'
@@ -47,7 +50,12 @@ export default function App() {
             <Route path="/reports" element={<ProtectedRoute allowedRoles={['Admin']}><Reports isTodaySales={false} /></ProtectedRoute>} />
             <Route path="/cancel-requests" element={<ProtectedRoute allowedRoles={['Admin']}><CancelRequests /></ProtectedRoute>} />
             <Route path="/stock-management" element={<ProtectedRoute allowedRoles={['Admin']}><StockManagement /></ProtectedRoute>} />
+            <Route path="/manual-production-cost" element={<ProtectedRoute allowedRoles={['Admin']}><ManualProductionCost /></ProtectedRoute>} />
             <Route path="/product-cost" element={<ProtectedRoute allowedRoles={['Admin']}><ProductCostManagement /></ProtectedRoute>} />
+            
+            {/* Finance & Khata */}
+            <Route path="/expenses" element={<ProtectedRoute allowedRoles={['Admin', 'Operator']}><Expenses /></ProtectedRoute>} />
+            <Route path="/khata" element={<ProtectedRoute allowedRoles={['Admin', 'Operator']}><Khata /></ProtectedRoute>} />
             
             {/* Everyone with a role can access settings and help */}
             <Route path="/settings" element={<Settings />} />
