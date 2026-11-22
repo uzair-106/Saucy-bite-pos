@@ -56,6 +56,9 @@ router.get('/:key', async (req, res) => {
       if (key === 'duplicate_item_protection') {
         return res.json({ success: true, value: true });
       }
+      if (key === 'stock_deduction_settings') {
+        return res.json({ success: true, value: { policy: 'protect_negative' } });
+      }
       return res.json({ success: true, value: null });
     }
     
@@ -68,6 +71,8 @@ router.get('/:key', async (req, res) => {
       val = val?.behavior || val || 'direct';
     } else if (key === 'duplicate_item_protection') {
       val = typeof val === 'object' && val !== null ? (val.enabled ?? true) : Boolean(val);
+    } else if (key === 'stock_deduction_settings') {
+      val = typeof val === 'object' && val !== null ? val : { policy: val || 'protect_negative' };
     }
     res.json({ success: true, value: val });
   } catch (err) {

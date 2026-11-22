@@ -18,7 +18,10 @@ import {
   Hash,
   Utensils,
   Printer,
-  FileText
+  FileText,
+  Boxes,
+  Database,
+  Check
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import axios from 'axios'
@@ -82,7 +85,25 @@ export default function Settings() {
   const [singleItemClickBehavior, setSingleItemClickBehavior] = useState('direct')
   const [duplicateProtection, setDuplicateProtection] = useState(true)
 
+  // Stock Deduction Settings State
+  const [stockDeductionPolicy, setStockDeductionPolicy] = useState('protect_negative')
+  const [savingDeduction, setSavingDeduction] = useState(false)
+
   useEffect(() => {
+    // Load Stock Deduction Policy for Admin & Developer
+    const userRole = (user?.role || '').toLowerCase()
+    if (userRole === 'admin' || userRole === 'developer') {
+      axios.get(`${API}/api/settings/stock_deduction_settings`, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      .then(res => {
+        const val = res.data?.value
+        const policy = (typeof val === 'object' && val !== null ? val.policy : val) || 'protect_negative'
+        setStockDeductionPolicy(policy)
+      })
+      .catch(err => console.error(err))
+    }
+
     if (user?.role?.toLowerCase() === 'developer') {
       axios.get(`${API}/api/settings/system_locked`, {
         headers: { Authorization: `Bearer ${getToken()}` }
@@ -146,6 +167,21 @@ export default function Settings() {
       toast.success(newValue ? 'System Locked for all clients!' : 'System Unlocked')
     } catch (err) {
       toast.error('Failed to update system lock')
+    }
+  }
+
+  const handleSaveStockDeductionPolicy = async (newPolicy) => {
+    setSavingDeduction(true)
+    try {
+      await axios.post(`${API}/api/settings/stock_deduction_settings`, { policy: newPolicy }, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      setStockDeductionPolicy(newPolicy)
+      toast.success('Inventory & stock deduction policy updated successfully')
+    } catch (err) {
+      toast.error('Failed to update stock deduction policy')
+    } finally {
+      setSavingDeduction(false)
     }
   }
 
@@ -441,6 +477,14 @@ export default function Settings() {
               onClick={() => setActiveTab('users')}
             >
               <Users size={18} /> User Management
+            </button>
+          )}
+          {isAdmin && (
+            <button 
+              className={`settings-nav-item ${activeTab === 'stock_deduction' ? 'active' : ''}`}
+              onClick={() => setActiveTab('stock_deduction')}
+            >
+              <Boxes size={18} /> Stock Deduction
             </button>
           )}
           {role === 'developer' && (
@@ -1063,6 +1107,123 @@ export default function Settings() {
                       </tbody>
                     </table>
                   </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'stock_deduction' && isAdmin && (
+            <div className="settings-card fade-in">
+              <div className="card-header">
+                <h2>Inventory &amp; Stock Deduction Settings</h2>
+                <p>Configure how recipe ingredients and stock are deducted when orders are placed and completed.</p>
+              </div>
+
+              <div className="stock-deduction-grid">
+                {/* Policy 1: protect_negative */}
+                <div 
+                  className={`stock-deduction-card ${stockDeductionPolicy === 'protect_negative' ? 'selected' : ''}`}
+                  onClick={() => !savingDeduction && handleSaveStockDeductionPolicy('protect_negative')}
+                >
+                  <div className="stock-deduction-header">
+                    <span className="stock-deduction-title">
+                      <ShieldCheck size={20} color="#10b981" /> Prevent Negative Stock
+                    </span>
+                    <input 
+                      type="radio" 
+                      name="stock_deduction_policy" 
+                      checked={stockDeductionPolicy === 'protect_negative'} 
+                      onChange={() => handleSaveStockDeductionPolicy('protect_negative')}
+                      style={{ accentColor: 'var(--primary)' }}
+                    />
+                  </div>
+                  <div className="stock-deduction-desc">
+                    Checks stock availability prior to order completion. If any ingredient is insufficient, the order is blocked with a detailed breakdown of required vs available quantities.
+                  </div>
+                  <span className="stock-deduction-badge" style={{ background: '#dcfce7', color: '#15803d' }}>
+                    Recommended &bull; Strict Protection
+                  </span>
+                </div>
+
+                {/* Policy 2: allow_negative */}
+                <div 
+                  className={`stock-deduction-card ${stockDeductionPolicy === 'allow_negative' ? 'selected' : ''}`}
+                  onClick={() => !savingDeduction && handleSaveStockDeductionPolicy('allow_negative')}
+                >
+                  <div className="stock-deduction-header">
+                    <span className="stock-deduction-title">
+                      <Database size={20} color="#3b82f6" /> Allow Negative Stock
+                    </span>
+                    <input 
+                      type="radio" 
+                      name="stock_deduction_policy" 
+                      checked={stockDeductionPolicy === 'allow_negative'} 
+                      onChange={() => handleSaveStockDeductionPolicy('allow_negative')}
+                      style={{ accentColor: 'var(--primary)' }}
+                    />
+                  </div>
+                  <div className="stock-deduction-desc">
+                    Always deducts stock automatically upon order placement/completion. Orders are never blocked even if stock is 0 or low; stock quantities can drop below zero into negative balances.
+                  </div>
+                  <span className="stock-deduction-badge" style={{ background: '#dbeafe', color: '#1d4ed8' }}>
+                    Non-Blocking &bull; Auto-Deduct
+                  </span>
+                </div>
+
+                {/* Policy 3: custom_item_wise */}
+                <div 
+                  className={`stock-deduction-card ${stockDeductionPolicy === 'custom_item_wise' ? 'selected' : ''}`}
+                  onClick={() => !savingDeduction && handleSaveStockDeductionPolicy('custom_item_wise')}
+                >
+                  <div className="stock-deduction-header">
+                    <span className="stock-deduction-title">
+                      <Percent size={20} color="#8b5cf6" /> Custom Item-Wise
+                    </span>
+                    <input 
+                      type="radio" 
+                      name="stock_deduction_policy" 
+                      checked={stockDeductionPolicy === 'custom_item_wise'} 
+                      onChange={() => handleSaveStockDeductionPolicy('custom_item_wise')}
+                      style={{ accentColor: 'var(--primary)' }}
+                    />
+                  </div>
+                  <div className="stock-deduction-desc">
+                    Granular stock control. Stock is only deducted for menu items and recipe ingredients that have their individual "Deduct Stock" toggle turned ON.
+                  </div>
+                  <span className="stock-deduction-badge" style={{ background: '#ede9fe', color: '#6d28d9' }}>
+                    Item &amp; Ingredient Controlled
+                  </span>
+                </div>
+
+                {/* Policy 4: disabled */}
+                <div 
+                  className={`stock-deduction-card ${stockDeductionPolicy === 'disabled' ? 'selected' : ''}`}
+                  onClick={() => !savingDeduction && handleSaveStockDeductionPolicy('disabled')}
+                >
+                  <div className="stock-deduction-header">
+                    <span className="stock-deduction-title">
+                      <AlertCircle size={20} color="#ef4444" /> Stock Deduction Disabled
+                    </span>
+                    <input 
+                      type="radio" 
+                      name="stock_deduction_policy" 
+                      checked={stockDeductionPolicy === 'disabled'} 
+                      onChange={() => handleSaveStockDeductionPolicy('disabled')}
+                      style={{ accentColor: 'var(--primary)' }}
+                    />
+                  </div>
+                  <div className="stock-deduction-desc">
+                    Disables all automatic stock deduction when orders are placed or completed. Recipe ingredients and current stock balances will remain completely unchanged.
+                  </div>
+                  <span className="stock-deduction-badge" style={{ background: '#fee2e2', color: '#b91c1c' }}>
+                    Disabled &bull; No Deduction
+                  </span>
+                </div>
+              </div>
+
+              {savingDeduction && (
+                <div style={{ marginTop: 15, fontSize: 13, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span className="spin" style={{ display: 'inline-block' }}>⟳</span> Saving policy...
                 </div>
               )}
             </div>

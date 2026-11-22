@@ -34,6 +34,20 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
+  // Bypass all Vite internal module scripts, HMR, and development source files
+  if (
+    url.pathname.startsWith('/@') ||
+    url.pathname.startsWith('/node_modules/') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.includes('hot-update') ||
+    url.pathname.endsWith('.mjs') ||
+    url.pathname.endsWith('.jsx') ||
+    url.pathname.endsWith('.ts') ||
+    url.pathname.endsWith('.tsx')
+  ) {
+    return;
+  }
+
   // API Caching: Categories and Items (Rate Lists)
   if (url.pathname.includes('/api/categories') || url.pathname.includes('/api/items')) {
     event.respondWith(

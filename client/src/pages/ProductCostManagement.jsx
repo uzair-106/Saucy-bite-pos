@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Plus, Trash2, Search, ChefHat, ArrowLeft, Tag, LayoutList, Pencil } from 'lucide-react'
+import { Plus, Trash2, Search, ChefHat, ArrowLeft, Tag, LayoutList, Pencil, CheckCircle2, X, MinusCircle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import axios from '../api'
 
@@ -13,6 +13,15 @@ export default function ProductCostManagement() {
   const [selectedItem, setSelectedItem] = useState(null)
   const [recipeData, setRecipeData] = useState({ ingredients: [], totalCost: 0, sizeCosts: {}, sizeOptions: [] })
   const [recipeLoading, setRecipeLoading] = useState(false)
+  const [itemDeductStock, setItemDeductStock] = useState(true)
+
+  // Inline Add Components State
+  const [bulkSearch, setBulkSearch] = useState('')
+  const [bulkUnitFilter, setBulkUnitFilter] = useState('all')
+  const [bulkSelectedStockIds, setBulkSelectedStockIds] = useState([])
+  const [bulkQuantities, setBulkQuantities] = useState({})
+  const [bulkSizeLabel, setBulkSizeLabel] = useState('')
+  const [bulkSaving, setBulkSaving] = useState(false)
 
   // Add Ingredient Form
   const [ingredientForm, setIngredientForm] = useState({ stock_id: '', quantity_input: '', size_label: '' })
@@ -48,7 +57,13 @@ export default function ProductCostManagement() {
 
   const handleOpenRecipe = async (item) => {
     setSelectedItem(item)
-    setIngredientForm({ stock_id: '', quantity_input: '', size_label: '' })
+    setBulkSearch('')
+    setBulkUnitFilter('all')
+    setBulkSelectedStockIds([])
+    setBulkQuantities({})
+    const rawSizesList = item?.size_options || []
+    const parsedSizes = rawSizesList.map(s => parseSizeOpt(s).name)
+    setBulkSizeLabel(parsedSizes.length > 0 ? parsedSizes[0] : '')
     await fetchRecipe(item.id)
   }
 
@@ -56,6 +71,8 @@ export default function ProductCostManagement() {
     setSelectedItem(null)
     setRecipeData({ ingredients: [], totalCost: 0, sizeCosts: {}, sizeOptions: [] })
     setSearch('')
+    setBulkSelectedStockIds([])
+    setBulkQuantities({})
   }
 
   const fetchRecipe = async (itemId) => {
@@ -63,15 +80,114 @@ export default function ProductCostManagement() {
     try {
       const res = await axios.get(`/api/recipes/${itemId}?_t=${Date.now()}`)
       setRecipeData({
-        ingredients: res.data.ingredients,
-        totalCost: res.data.totalCost,
+        item: res.data.item,
+        ingredients: res.data.ingredients || [],
+        totalCost: res.data.totalCost || 0,
         sizeCosts: res.data.sizeCosts || {},
         sizeOptions: res.data.sizeOptions || []
       })
+      if (res.data.item) {
+        setItemDeductStock(res.data.item.deduct_stock !== false)
+      }
     } catch (err) {
       toast.error(err?.response?.data?.error || err.message)
     } finally {
       setRecipeLoading(false)
+    }
+  }
+
+  const handleToggleItemDeductStock = async () => {
+    if (!selectedItem) return
+    const newVal = !itemDeductStock
+    setItemDeductStock(newVal)
+    try {
+      await axios.patch(`/api/recipes/item/${selectedItem.id}/deduct-stock`, { deduct_stock: newVal })
+      toast.success(`Stock deduction for ${selectedItem.name}: ${newVal ? 'ENABLED' : 'DISABLED'}`)
+    } catch (err) {
+      setItemDeductStock(!newVal)
+      toast.error(err?.response?.data?.error || 'Failed to update item stock deduction')
+    }
+  }
+
+  const handleToggleIngredientDeductStock = async (ing) => {
+    const newVal = ing.deduct_stock === false ? true : false
+    try {
+      await axios.patch(`/api/recipes/${ing.id}/deduct-stock`, { deduct_stock: newVal })
+      toast.success(`Deduct stock for ${ing.stock_name}: ${newVal ? 'ON' : 'OFF'}`)
+      setRecipeData(prev => ({
+        ...prev,
+        ingredients: prev.ingredients.map(i => i.id === ing.id ? { ...i, deduct_stock: newVal } : i)
+      }))
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Failed to update ingredient deduction')
+    }
+  }
+
+  const handleToggleBulkStock = (stockId) => {
+    setBulkSelectedStockIds(prev => {
+      if (prev.includes(stockId)) {
+        const next = prev.filter(id => id !== stockId)
+        const nextQ = { ...bulkQuantities }
+        delete nextQ[stockId]
+        setBulkQuantities(nextQ)
+        return next
+      } else {
+        return [...prev, stockId]
+      }
+    })
+  }
+
+  const handleBulkQuantityChange = (stockId, val) => {
+    setBulkQuantities(prev => ({
+      ...prev,
+      [stockId]: val
+    }))
+  }
+
+  const handleRemoveBulkStock = (stockId) => {
+    setBulkSelectedStockIds(prev => prev.filter(id => id !== stockId))
+    setBulkQuantities(prev => {
+      const next = { ...prev }
+      delete next[stockId]
+      return next
+    })
+  }
+
+  const handleSaveBulkIngredients = async () => {
+    if (bulkSelectedStockIds.length === 0) {
+      return toast.error('Please select at least one ingredient')
+    }
+
+    const ingredientsToSave = []
+    for (const stockId of bulkSelectedStockIds) {
+      const stock = stockItems.find(s => s.id === stockId)
+      const rawQty = parseFloat(bulkQuantities[stockId])
+      if (isNaN(rawQty) || rawQty <= 0) {
+        return toast.error(`Please enter a valid quantity for ${stock?.name || 'ingredient'}`)
+      }
+      const qty = stock?.unit === 'kg' ? rawQty / 1000 : rawQty
+      ingredientsToSave.push({
+        stock_id: stockId,
+        quantity_used: qty,
+        deduct_stock: true
+      })
+    }
+
+    setBulkSaving(true)
+    try {
+      await axios.post('/api/recipes/bulk', {
+        item_id: selectedItem.id,
+        size_label: bulkSizeLabel || null,
+        ingredients: ingredientsToSave
+      })
+      toast.success(`Successfully saved ${ingredientsToSave.length} component(s)!`)
+      setBulkSelectedStockIds([])
+      setBulkQuantities({})
+      fetchRecipe(selectedItem.id)
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Failed to save ingredients')
+    } finally {
+      setBulkSaving(false)
     }
   }
 
@@ -187,102 +303,389 @@ export default function ProductCostManagement() {
   if (selectedItem) {
     const grouped = groupedIngredients()
 
+    const uniqueUnits = Array.from(new Set(stockItems.map(s => s.unit).filter(Boolean)))
+
+    const filteredBulkStock = stockItems.filter(stock => {
+      const matchesSearch = stock.name.toLowerCase().includes(bulkSearch.toLowerCase())
+      const matchesUnit = bulkUnitFilter === 'all' || stock.unit === bulkUnitFilter
+      return matchesSearch && matchesUnit
+    })
+
+    const existingStockIdsForCurrentSize = new Set(
+      recipeData.ingredients
+        .filter(ing => {
+          if (!bulkSizeLabel) return !ing.size_label
+          return (ing.size_label || '').toLowerCase() === bulkSizeLabel.toLowerCase()
+        })
+        .map(ing => ing.stock_id)
+    )
+
     return (
       <div className="product-cost-detail">
         {/* Header */}
-        <div className="inventory-toolbar" style={{ marginBottom: 20 }}>
-          <button className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: 6 }} onClick={handleCloseRecipe}>
-            <ArrowLeft size={18} /> Back to Menu Items
-          </button>
-          <h2 style={{ margin: '0 auto', color: 'var(--text-primary)', fontSize: 20, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <ChefHat color="var(--red)" /> Recipe Builder: {selectedItem.name}
-          </h2>
-          {hasSizes && (
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              {sizes.map(s => (
-                <span key={s} style={{
-                  padding: '3px 10px', borderRadius: 20, fontSize: 12, fontWeight: 600,
-                  background: 'rgba(227,24,55,0.1)', color: 'var(--red)', border: '1px solid rgba(227,24,55,0.25)'
-                }}>{s}</span>
-              ))}
+        <div className="inventory-toolbar" style={{ marginBottom: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <button className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: 6 }} onClick={handleCloseRecipe}>
+              <ArrowLeft size={18} /> Back to Menu Items
+            </button>
+            <h2 style={{ margin: 0, color: 'var(--text-primary)', fontSize: 20, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <ChefHat color="var(--red)" /> Recipe Builder: {selectedItem.name}
+            </h2>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            {hasSizes && (
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                {sizes.map(s => (
+                  <span key={s} style={{
+                    padding: '3px 10px', borderRadius: 20, fontSize: 12, fontWeight: 600,
+                    background: 'rgba(227,24,55,0.1)', color: 'var(--red)', border: '1px solid rgba(227,24,55,0.25)'
+                  }}>{s}</span>
+                ))}
+              </div>
+            )}
+
+            {/* Menu Item Level Deduct Stock Toggle */}
+            <div 
+              onClick={handleToggleItemDeductStock}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '6px 14px',
+                borderRadius: 20,
+                background: itemDeductStock ? 'rgba(16, 185, 129, 0.1)' : 'rgba(107, 114, 128, 0.1)',
+                border: `1.5px solid ${itemDeductStock ? '#10b981' : '#9ca3af'}`,
+                cursor: 'pointer',
+                userSelect: 'none',
+                transition: 'all 0.2s ease'
+              }}
+              title="Click to toggle automatic stock deduction for this menu item"
+            >
+              <span style={{ fontSize: 12, fontWeight: 700, color: itemDeductStock ? '#059669' : '#6b7280' }}>
+                Deduct Stock: {itemDeductStock ? 'ON' : 'OFF'}
+              </span>
+              <div style={{
+                width: 32,
+                height: 18,
+                borderRadius: 10,
+                background: itemDeductStock ? '#10b981' : '#d1d5db',
+                position: 'relative',
+                transition: 'background 0.2s ease'
+              }}>
+                <div style={{
+                  width: 14,
+                  height: 14,
+                  borderRadius: '50%',
+                  background: 'white',
+                  position: 'absolute',
+                  top: 2,
+                  left: itemDeductStock ? 16 : 2,
+                  transition: 'left 0.2s ease',
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.2)'
+                }} />
+              </div>
             </div>
-          )}
+          </div>
         </div>
 
-        {/* Add Ingredient Card */}
-        <div className="card">
-          <h3 style={{ marginBottom: 20, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Plus size={18} color="var(--red)" /> Add Component
-          </h3>
-          <form onSubmit={handleAddIngredient} style={{ display: 'flex', gap: 15, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+        {/* + Add Components Card */}
+        <div className="card" style={{ padding: 24, borderRadius: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
+            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, color: '#d97706' }}>
+              <Plus size={20} color="#d97706" /> Add Components
+            </h3>
 
-            {/* Size dropdown — only if item has sizes */}
             {hasSizes && (
-              <div className="form-group" style={{ minWidth: 170, marginBottom: 0 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}><Tag size={13} /> Size</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)' }}>Apply To Size:</span>
                 <select
-                  className="form-control"
-                  value={ingredientForm.size_label}
-                  onChange={e => setIngredientForm({ ...ingredientForm, size_label: e.target.value })}
+                  value={bulkSizeLabel}
+                  onChange={e => setBulkSizeLabel(e.target.value)}
+                  style={{
+                    padding: '6px 12px',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    border: '1.5px solid #cbd5e1',
+                    borderRadius: 8,
+                    background: 'white',
+                    color: 'var(--red)',
+                    cursor: 'pointer'
+                  }}
                 >
                   <option value="">All Sizes</option>
                   {sizes.map(s => <option key={s} value={s}>{s}</option>)}
                 </select>
               </div>
             )}
+          </div>
 
-            {/* Stock ingredient */}
-            <div className="form-group" style={{ flex: 1, minWidth: 250, marginBottom: 0 }}>
-              <label>Select Stock Ingredient</label>
-              <select
-                className="form-control"
-                required
-                value={ingredientForm.stock_id}
-                onChange={e => setIngredientForm({ ...ingredientForm, stock_id: e.target.value, quantity_input: '' })}
-              >
-                <option value="">-- Choose from Stock --</option>
-                {stockItems.map(stock => (
-                  <option key={stock.id} value={stock.id}>
-                    {stock.name} — Rs {Number(stock.price_per_unit).toFixed(2)} per {stock.unit}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+            gap: 24,
+            alignItems: 'start'
+          }}>
+            {/* Left Column: Select Stock Ingredients */}
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <span style={{ fontSize: 14, fontWeight: 700, color: '#1e293b' }}>
+                  Select Stock Ingredients
+                </span>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#f59e0b' }}>
+                  {bulkSelectedStockIds.length} Selected
+                </span>
+              </div>
 
-            {/* Quantity */}
-            {unit && (
-              <>
-                <div className="form-group" style={{ minWidth: 100, marginBottom: 0 }}>
-                  <label>Base Unit</label>
-                  <div style={{ padding: '10px 15px', background: 'var(--surface)', borderRadius: 6, color: 'var(--red)', fontWeight: 'bold', border: '1px solid var(--surface-2)' }}>
-                    {unit}
-                  </div>
-                </div>
-                <div className="form-group" style={{ minWidth: 150, marginBottom: 0 }}>
-                  <label>{unit === 'kg' ? 'Amount in Grams' : 'Amount in Pieces'} *</label>
+              {/* Search & Unit Filter */}
+              <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                <div style={{ position: 'relative', flex: 1 }}>
+                  <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
                   <input
-                    className="form-control"
-                    type="number" step={unit === 'kg' ? '1' : '0.01'} required
-                    placeholder={unit === 'kg' ? 'e.g., 250 grams' : 'e.g., 2 pieces'}
-                    value={ingredientForm.quantity_input}
-                    onChange={e => setIngredientForm({ ...ingredientForm, quantity_input: e.target.value })}
+                    type="text"
+                    placeholder="Search ingredients..."
+                    value={bulkSearch}
+                    onChange={e => setBulkSearch(e.target.value)}
+                    style={{
+                      width: '100%',
+                      height: 38,
+                      padding: '0 10px 0 32px',
+                      fontSize: 13,
+                      border: '1px solid #cbd5e1',
+                      borderRadius: 8,
+                      background: 'white',
+                      outline: 'none'
+                    }}
                   />
                 </div>
-              </>
-            )}
+                <select
+                  value={bulkUnitFilter}
+                  onChange={e => setBulkUnitFilter(e.target.value)}
+                  style={{
+                    height: 38,
+                    padding: '0 10px',
+                    fontSize: 13,
+                    border: '1px solid #cbd5e1',
+                    borderRadius: 8,
+                    background: 'white',
+                    color: '#334155',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <option value="all">All Units</option>
+                  {uniqueUnits.map(u => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              </div>
 
-            <div className="form-group" style={{ marginBottom: 0 }}>
-              <button type="submit" className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: 6, height: 42, background: 'linear-gradient(135deg, #10b981, #059669)', border: 'none', color: 'white' }}>
-                <Plus size={18} /> Add
-              </button>
+              {/* Scrollable Items List */}
+              <div style={{
+                maxHeight: 330,
+                overflowY: 'auto',
+                border: '1px solid #e2e8f0',
+                borderRadius: 10,
+                background: '#ffffff'
+              }}>
+                {filteredBulkStock.length === 0 ? (
+                  <div style={{ padding: '30px 15px', textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>
+                    No stock ingredients match your filter.
+                  </div>
+                ) : (
+                  filteredBulkStock.map((stock, idx) => {
+                    const isAlreadyAdded = existingStockIdsForCurrentSize.has(stock.id)
+                    const isSelected = bulkSelectedStockIds.includes(stock.id)
+
+                    return (
+                      <div
+                        key={stock.id}
+                        onClick={() => {
+                          if (!isAlreadyAdded) handleToggleBulkStock(stock.id)
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          padding: '10px 14px',
+                          borderBottom: idx < filteredBulkStock.length - 1 ? '1px solid #f1f5f9' : 'none',
+                          cursor: isAlreadyAdded ? 'not-allowed' : 'pointer',
+                          background: isSelected ? 'rgba(245, 158, 11, 0.08)' : 'transparent',
+                          opacity: isAlreadyAdded ? 0.6 : 1,
+                          transition: 'background 0.15s ease'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            disabled={isAlreadyAdded}
+                            onChange={() => {
+                              if (!isAlreadyAdded) handleToggleBulkStock(stock.id)
+                            }}
+                            style={{
+                              width: 17,
+                              height: 17,
+                              accentColor: '#f59e0b',
+                              cursor: isAlreadyAdded ? 'not-allowed' : 'pointer'
+                            }}
+                          />
+                          <span style={{ fontSize: 13, fontWeight: 600, color: '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {stock.name}
+                          </span>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, marginLeft: 8 }}>
+                          {isAlreadyAdded ? (
+                            <span style={{ fontSize: 10, fontWeight: 700, color: '#b45309', background: '#fef3c7', padding: '2px 6px', borderRadius: 4 }}>
+                              In Recipe
+                            </span>
+                          ) : (
+                            <span style={{ fontSize: 12, color: '#94a3b8' }}>
+                              Rs {Number(stock.price_per_unit).toFixed(2)} / {stock.unit}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
             </div>
-          </form>
 
-          {hasSizes && (
-            <p style={{ marginTop: 12, marginBottom: 0, fontSize: 12, color: 'var(--text-secondary)' }}>
-              💡 <strong>All Sizes</strong> = ingredient shared across all sizes (e.g. sauce, base). Select a specific size to set different quantities per size variant.
-            </p>
-          )}
+            {/* Right Column: Enter Quantities */}
+            <div>
+              <div style={{ marginBottom: 10 }}>
+                <span style={{ fontSize: 14, fontWeight: 700, color: '#1e293b' }}>
+                  Enter Quantities
+                </span>
+              </div>
+
+              {bulkSelectedStockIds.length === 0 ? (
+                <div style={{
+                  padding: '50px 20px',
+                  textAlign: 'center',
+                  color: '#94a3b8',
+                  fontSize: 13,
+                  border: '1.5px dashed #e2e8f0',
+                  borderRadius: 10,
+                  background: '#fafaf9'
+                }}>
+                  No ingredients selected. Check items on the left to enter recipe quantities.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 330, overflowY: 'auto', paddingRight: 4 }}>
+                  {bulkSelectedStockIds.map(stockId => {
+                    const stock = stockItems.find(s => s.id === stockId)
+                    if (!stock) return null
+                    const isKg = stock.unit === 'kg'
+
+                    return (
+                      <div
+                        key={stock.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 12,
+                          padding: '10px 14px',
+                          background: '#f8fafc',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: 10
+                        }}
+                      >
+                        {/* Ingredient Name */}
+                        <div style={{ flex: '1 1 120px', minWidth: 100 }}>
+                          <span style={{ fontSize: 14, fontWeight: 700, color: '#1e293b' }}>
+                            {stock.name}
+                          </span>
+                        </div>
+
+                        {/* Large Input Box + Unit Label + Remove Button */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                          <input
+                            type="number"
+                            step={isKg ? '1' : '0.01'}
+                            min="0"
+                            required
+                            placeholder={isKg ? 'e.g., 250 grams' : 'e.g., 2 pieces'}
+                            value={bulkQuantities[stock.id] || ''}
+                            onChange={e => handleBulkQuantityChange(stock.id, e.target.value)}
+                            style={{
+                              width: 170,
+                              height: 42,
+                              padding: '0 12px',
+                              fontSize: 14,
+                              fontWeight: 600,
+                              border: '1.5px solid #cbd5e1',
+                              borderRadius: 8,
+                              background: 'white',
+                              outline: 'none',
+                              color: '#1e293b'
+                            }}
+                          />
+
+                          <span style={{
+                            fontSize: 13,
+                            fontWeight: 700,
+                            color: '#64748b',
+                            minWidth: 46
+                          }}>
+                            {isKg ? 'grams' : (stock.unit === 'pieces' ? 'pcs' : stock.unit)}
+                          </span>
+
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveBulkStock(stock.id)}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              padding: 4,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              color: '#ef4444'
+                            }}
+                            title="Remove ingredient"
+                          >
+                            <MinusCircle size={20} color="#ef4444" />
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* Save Button */}
+              {bulkSelectedStockIds.length > 0 && (
+                <div style={{ marginTop: 14 }}>
+                  <button
+                    type="button"
+                    disabled={bulkSaving}
+                    onClick={handleSaveBulkIngredients}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      background: 'linear-gradient(135deg, #f59e0b, #d97706)',
+                      color: 'white',
+                      border: 'none',
+                      borderRadius: 8,
+                      padding: '12px 24px',
+                      fontSize: 14,
+                      fontWeight: 700,
+                      cursor: bulkSaving ? 'not-allowed' : 'pointer',
+                      boxShadow: '0 4px 12px rgba(245, 158, 11, 0.35)',
+                      transition: 'all 0.15s ease'
+                    }}
+                  >
+                    <Plus size={18} />
+                    {bulkSaving ? 'Saving Items...' : `+ Save ${bulkSelectedStockIds.length} Item(s)`}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* Ingredients Table */}
@@ -300,22 +703,23 @@ export default function ProductCostManagement() {
                   <th>Quantity Used</th>
                   <th>Cost / Unit</th>
                   <th>Ingredient Cost</th>
+                  <th>Deduct Stock</th>
                   <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {recipeLoading ? (
-                  <tr><td colSpan={hasSizes ? 6 : 5} style={{ textAlign: 'center', padding: 20 }}>Loading recipe...</td></tr>
+                  <tr><td colSpan={hasSizes ? 7 : 6} style={{ textAlign: 'center', padding: 20 }}>Loading recipe...</td></tr>
                 ) : recipeData.ingredients.length === 0 ? (
-                  <tr><td colSpan={hasSizes ? 6 : 5} style={{ textAlign: 'center', padding: 30, color: 'var(--text-secondary)' }}>
-                    No ingredients added yet. Use the form above to build this recipe.
+                  <tr><td colSpan={hasSizes ? 7 : 6} style={{ textAlign: 'center', padding: 30, color: 'var(--text-secondary)' }}>
+                    No ingredients added yet. Use the form above or Bulk Add to build this recipe.
                   </td></tr>
                 ) : hasSizes
                   // Grouped by size
                   ? Object.entries(grouped).map(([sizeKey, ings]) => (
                       [
                         <tr key={`header-${sizeKey}`} style={{ background: 'var(--surface)' }}>
-                          <td colSpan={6} style={{ padding: '8px 16px' }}>
+                          <td colSpan={7} style={{ padding: '8px 16px' }}>
                             <span style={{
                               fontWeight: 700, fontSize: 11, letterSpacing: 0.8,
                               color: sizeKey === '__all__' ? 'var(--text-secondary)' : 'var(--red)',
@@ -345,6 +749,34 @@ export default function ProductCostManagement() {
                               <td><span className="badge badge-info">{displayQty}</span></td>
                               <td style={{ color: 'var(--text-secondary)' }}>Rs {Number(ing.price_per_unit).toFixed(2)} / {ing.unit}</td>
                               <td style={{ color: 'var(--red)', fontWeight: 'bold' }}>Rs {Number(ing.ingredient_cost).toFixed(2)}</td>
+                              <td>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleIngredientDeductStock(ing)}
+                                  style={{
+                                    border: 'none',
+                                    background: ing.deduct_stock !== false ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.1)',
+                                    color: ing.deduct_stock !== false ? '#059669' : '#dc2626',
+                                    padding: '4px 10px',
+                                    borderRadius: 14,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 5
+                                  }}
+                                  title="Toggle stock deduction for this specific recipe ingredient"
+                                >
+                                  <span style={{
+                                    width: 7,
+                                    height: 7,
+                                    borderRadius: '50%',
+                                    background: ing.deduct_stock !== false ? '#10b981' : '#ef4444'
+                                  }} />
+                                  {ing.deduct_stock !== false ? 'Yes (ON)' : 'No (OFF)'}
+                                </button>
+                              </td>
                               <td style={{ textAlign: 'right' }}>
                                 <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                                   <button className="btn btn-sm btn-secondary" title="Edit" onClick={() => handleOpenEdit(ing)} style={{ padding: '5px 8px' }}><Pencil size={14} /></button>
@@ -367,6 +799,34 @@ export default function ProductCostManagement() {
                           <td><span className="badge badge-info">{displayQty}</span></td>
                           <td style={{ color: 'var(--text-secondary)' }}>Rs {Number(ing.price_per_unit).toFixed(2)} / {ing.unit}</td>
                           <td style={{ color: 'var(--red)', fontWeight: 'bold' }}>Rs {Number(ing.ingredient_cost).toFixed(2)}</td>
+                          <td>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleIngredientDeductStock(ing)}
+                              style={{
+                                border: 'none',
+                                background: ing.deduct_stock !== false ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.1)',
+                                color: ing.deduct_stock !== false ? '#059669' : '#dc2626',
+                                padding: '4px 10px',
+                                borderRadius: 14,
+                                fontSize: 11,
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 5
+                              }}
+                              title="Toggle stock deduction for this specific recipe ingredient"
+                            >
+                              <span style={{
+                                width: 7,
+                                height: 7,
+                                borderRadius: '50%',
+                                background: ing.deduct_stock !== false ? '#10b981' : '#ef4444'
+                              }} />
+                              {ing.deduct_stock !== false ? 'Yes (ON)' : 'No (OFF)'}
+                            </button>
+                          </td>
                           <td style={{ textAlign: 'right' }}>
                             <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                               <button className="btn btn-sm btn-secondary" title="Edit" onClick={() => handleOpenEdit(ing)} style={{ padding: '5px 8px' }}><Pencil size={14} /></button>

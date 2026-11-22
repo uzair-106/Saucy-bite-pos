@@ -10,13 +10,13 @@ router.use(isAdmin);
 router.get('/:itemId', async (req, res) => {
   const { itemId } = req.params;
   try {
-    const itemCheck = await pool.query('SELECT * FROM items WHERE id = $1', [itemId]);
+    const itemCheck = await pool.query('SELECT *, COALESCE(deduct_stock, true) as deduct_stock FROM items WHERE id = $1', [itemId]);
     if (itemCheck.rows.length === 0) {
       return res.status(404).json({ error: 'Menu item not found' });
     }
 
     const result = await pool.query(`
-      SELECT r.id, r.item_id, r.stock_id, r.quantity_used, r.size_label,
+      SELECT r.id, r.item_id, r.stock_id, r.quantity_used, r.size_label, COALESCE(r.deduct_stock, true) as deduct_stock,
              s.name as stock_name, s.unit, s.price_per_unit,
              (r.quantity_used * s.price_per_unit) as ingredient_cost
       FROM recipes r
@@ -63,6 +63,99 @@ router.get('/:itemId', async (req, res) => {
   } catch (error) {
     console.error('Error fetching recipe:', error);
     res.status(500).json({ error: 'Failed to fetch recipe' });
+  }
+});
+
+// POST bulk add ingredients to recipe
+router.post('/bulk', async (req, res) => {
+  const { item_id, size_label, ingredients } = req.body;
+  if (!item_id || !Array.isArray(ingredients) || ingredients.length === 0) {
+    return res.status(400).json({ error: 'Item ID and ingredients array are required' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const itemCheck = await client.query('SELECT id FROM items WHERE id = $1', [item_id]);
+    if (itemCheck.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Menu item not found' });
+    }
+
+    const normalizedSize = size_label && size_label.trim() !== '' ? size_label.trim() : null;
+    const addedOrUpdated = [];
+
+    for (const ing of ingredients) {
+      const stock_id = parseInt(ing.stock_id);
+      const qty = parseFloat(ing.quantity_used);
+      const deduct_stock = ing.deduct_stock !== undefined ? Boolean(ing.deduct_stock) : true;
+
+      if (!stock_id || isNaN(qty) || qty <= 0) continue;
+
+      const sCheck = await client.query('SELECT id FROM stock WHERE id = $1', [stock_id]);
+      if (sCheck.rows.length === 0) continue;
+
+      const existing = await client.query(
+        'SELECT id FROM recipes WHERE item_id = $1 AND stock_id = $2 AND (size_label = $3 OR (size_label IS NULL AND $3 IS NULL))',
+        [item_id, stock_id, normalizedSize]
+      );
+
+      if (existing.rows.length > 0) {
+        const upd = await client.query(
+          'UPDATE recipes SET quantity_used = $1, deduct_stock = $2 WHERE id = $3 RETURNING *',
+          [qty, deduct_stock, existing.rows[0].id]
+        );
+        addedOrUpdated.push(upd.rows[0]);
+      } else {
+        const ins = await client.query(
+          'INSERT INTO recipes (item_id, stock_id, quantity_used, size_label, deduct_stock) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+          [item_id, stock_id, qty, normalizedSize, deduct_stock]
+        );
+        addedOrUpdated.push(ins.rows[0]);
+      }
+    }
+
+    await client.query('COMMIT');
+    res.status(201).json({ success: true, count: addedOrUpdated.length, ingredients: addedOrUpdated });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('Error bulk adding ingredients:', error);
+    res.status(500).json({ error: 'Failed to bulk add ingredients' });
+  } finally {
+    client.release();
+  }
+});
+
+// PATCH toggle item-level stock deduction
+router.patch('/item/:itemId/deduct-stock', async (req, res) => {
+  const { itemId } = req.params;
+  const { deduct_stock } = req.body;
+  try {
+    const result = await pool.query(
+      'UPDATE items SET deduct_stock = $1 WHERE id = $2 RETURNING *',
+      [Boolean(deduct_stock), itemId]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Menu item not found' });
+    res.json({ success: true, item: result.rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PATCH toggle ingredient-level stock deduction
+router.patch('/:id/deduct-stock', async (req, res) => {
+  const { id } = req.params;
+  const { deduct_stock } = req.body;
+  try {
+    const result = await pool.query(
+      'UPDATE recipes SET deduct_stock = $1 WHERE id = $2 RETURNING *',
+      [Boolean(deduct_stock), id]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Recipe ingredient not found' });
+    res.json({ success: true, ingredient: result.rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

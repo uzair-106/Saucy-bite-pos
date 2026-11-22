@@ -23,17 +23,11 @@ const pool = require('./db');
       )
     `);
     
-    // Fix any historically negative stock quantities
-    await pool.query('UPDATE stock SET quantity = 0 WHERE quantity < 0');
-    await pool.query('UPDATE stock_history SET remaining_quantity = 0 WHERE remaining_quantity < 0');
-
-    // Add non-negative constraints if they don't already exist
+    // Ensure non-negative check on stock_history if desired, but allow negative stock in stock table for allow_negative policy
     await pool.query(`
       DO $$ BEGIN
-        BEGIN ALTER TABLE stock ADD CONSTRAINT stock_quantity_non_negative CHECK (quantity >= 0);
-        EXCEPTION WHEN duplicate_object THEN NULL; END;
-        BEGIN ALTER TABLE stock_history ADD CONSTRAINT stock_history_remaining_non_negative CHECK (remaining_quantity >= 0);
-        EXCEPTION WHEN duplicate_object THEN NULL; END;
+        BEGIN ALTER TABLE stock DROP CONSTRAINT IF EXISTS stock_quantity_non_negative;
+        EXCEPTION WHEN undefined_object THEN NULL; END;
       END $$;
     `);
 

@@ -3,59 +3,181 @@ const router = express.Router();
 const pool = require('../db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
 
-// Helper to deduct stock based on recipe (FIFO)
+// Helper to deduct stock based on recipe (FIFO) and stock deduction policies
 async function deductStock(orderId, client) {
-  const orderItems = await client.query('SELECT id, item_id, qty FROM order_items WHERE order_id = $1', [orderId]);
+  // 1. Prevent duplicate stock deductions for the same order
+  const existingUsage = await client.query(
+    'SELECT id FROM order_item_usage WHERE order_item_id IN (SELECT id FROM order_items WHERE order_id = $1) LIMIT 1',
+    [orderId]
+  );
+  if (existingUsage.rows.length > 0) {
+    return; // Already deducted for this order
+  }
+
+  // 2. Fetch stock deduction policy from system_settings
+  const settingRes = await client.query(
+    "SELECT value FROM system_settings WHERE key = 'stock_deduction_settings'"
+  );
+  const settingVal = settingRes.rows[0]?.value;
+  const policy = (typeof settingVal === 'object' && settingVal !== null ? settingVal.policy : settingVal) || 'protect_negative';
+
+  // Option 1: Disable Automatic Stock Deduction
+  if (policy === 'disabled') {
+    return;
+  }
+
+  // 3. Get all items in this order
+  const orderItems = await client.query('SELECT id, item_id, item_name, qty FROM order_items WHERE order_id = $1', [orderId]);
+  if (orderItems.rows.length === 0) return;
+
+  // Calculate required ingredients
+  // Structure: Map of stock_id -> { stock_id, totalNeeded, details: [{ order_item_id, neededQty }] }
+  const stockRequirements = new Map();
+
   for (const item of orderItems.rows) {
     if (!item.item_id) continue;
-    
-    const recipe = await client.query('SELECT stock_id, quantity_used FROM recipes WHERE item_id = $1', [item.item_id]);
-    for (const ingredient of recipe.rows) {
-      let requiredQty = ingredient.quantity_used * item.qty;
-      
-      // FIFO: find oldest batches with remaining stock
-      const batches = await client.query(
-        'SELECT id, remaining_quantity, price_per_unit FROM stock_history WHERE stock_id = $1 AND remaining_quantity > 0 ORDER BY created_at ASC',
-        [ingredient.stock_id]
+
+    // Check item-wise stock deduction policy
+    if (policy === 'custom_item_wise') {
+      const itemCheck = await client.query('SELECT COALESCE(deduct_stock, true) as deduct_stock FROM items WHERE id = $1', [item.item_id]);
+      if (itemCheck.rows.length > 0 && !itemCheck.rows[0].deduct_stock) {
+        continue; // Skip this menu item
+      }
+    }
+
+    // Extract size label if present, e.g. "Pizza (S)" -> "S"
+    const sizeMatch = item.item_name ? item.item_name.match(/\(([^)]+)\)$/) : null;
+    const sizeLabel = sizeMatch ? sizeMatch[1].trim() : null;
+
+    // Fetch recipes for this item
+    const recipeQuery = await client.query(
+      `SELECT id, stock_id, quantity_used, size_label, COALESCE(deduct_stock, true) as deduct_stock 
+       FROM recipes 
+       WHERE item_id = $1`,
+      [item.item_id]
+    );
+
+    // Filter matching ingredients by size
+    const applicable = recipeQuery.rows.filter(r => {
+      // In custom_item_wise, check ingredient level toggle
+      if (policy === 'custom_item_wise' && !r.deduct_stock) {
+        return false;
+      }
+      if (sizeLabel && r.size_label) {
+        return r.size_label.toLowerCase() === sizeLabel.toLowerCase();
+      }
+      return !r.size_label; // All Sizes
+    });
+
+    for (const ing of applicable) {
+      const needed = parseFloat(ing.quantity_used) * parseFloat(item.qty);
+      if (needed <= 0) continue;
+
+      if (!stockRequirements.has(ing.stock_id)) {
+        stockRequirements.set(ing.stock_id, {
+          stock_id: ing.stock_id,
+          totalNeeded: 0,
+          details: []
+        });
+      }
+      const req = stockRequirements.get(ing.stock_id);
+      req.totalNeeded += needed;
+      req.details.push({
+        order_item_id: item.id,
+        neededQty: needed
+      });
+    }
+  }
+
+  if (stockRequirements.size === 0) return;
+
+  // Option 2: Enable Stock Deduction & Prevent Negative Stock
+  if (policy === 'protect_negative') {
+    for (const [stock_id, req] of stockRequirements.entries()) {
+      const stockRes = await client.query(
+        'SELECT id, name, quantity, unit FROM stock WHERE id = $1 FOR UPDATE',
+        [stock_id]
       );
+      if (stockRes.rows.length === 0) continue;
 
-      for (const batch of batches.rows) {
-        if (requiredQty <= 0) break;
+      const stockItem = stockRes.rows[0];
+      const available = parseFloat(stockItem.quantity) || 0;
+      if (available < req.totalNeeded) {
+        const error = new Error(
+          `Insufficient stock for "${stockItem.name}". Required: ${req.totalNeeded.toFixed(3)} ${stockItem.unit}, Available: ${available.toFixed(3)} ${stockItem.unit}. Order blocked by stock protection policy.`
+        );
+        error.statusCode = 400;
+        throw error;
+      }
+    }
+  }
 
-        const take = Math.min(requiredQty, batch.remaining_quantity);
-        
-        // Update batch
+  // Execute the deduction (for Option 2, Option 3, and Option 4)
+  for (const [stock_id, req] of stockRequirements.entries()) {
+    // 1. FIFO: find oldest batches with remaining stock
+    const batches = await client.query(
+      'SELECT id, remaining_quantity, price_per_unit FROM stock_history WHERE stock_id = $1 AND remaining_quantity > 0 ORDER BY created_at ASC FOR UPDATE',
+      [stock_id]
+    );
+
+    let batchIdx = 0;
+    for (const det of req.details) {
+      let neededForDetail = det.neededQty;
+
+      while (neededForDetail > 0 && batchIdx < batches.rows.length) {
+        const batch = batches.rows[batchIdx];
+        const batchRemaining = parseFloat(batch.remaining_quantity) || 0;
+        if (batchRemaining <= 0) {
+          batchIdx++;
+          continue;
+        }
+
+        const take = Math.min(neededForDetail, batchRemaining);
+        batch.remaining_quantity -= take;
+        neededForDetail -= take;
+
         await client.query(
           'UPDATE stock_history SET remaining_quantity = remaining_quantity - $1 WHERE id = $2',
           [take, batch.id]
         );
 
-        // Record usage
         await client.query(
           'INSERT INTO order_item_usage (order_item_id, stock_history_id, quantity_used, cost_at_time) VALUES ($1, $2, $3, $4)',
-          [item.id, batch.id, take, batch.price_per_unit]
+          [det.order_item_id, batch.id, take, batch.price_per_unit]
         );
 
-        requiredQty -= take;
+        if (batch.remaining_quantity <= 0) {
+          batchIdx++;
+        }
       }
 
-      // Update aggregate stock quantity
-      const stockUpdate = await client.query(
-        'UPDATE stock SET quantity = quantity - $1, updated_at = NOW() WHERE id = $2 RETURNING quantity, low_stock_threshold',
-        [ingredient.quantity_used * item.qty, ingredient.stock_id]
-      );
+      // If more is needed than available batches (e.g. under allow_negative policy), record usage with latest batch or null
+      if (neededForDetail > 0) {
+        const latestBatch = batches.rows[batches.rows.length - 1];
+        const costAtTime = latestBatch ? latestBatch.price_per_unit : 0;
+        await client.query(
+          'INSERT INTO order_item_usage (order_item_id, stock_history_id, quantity_used, cost_at_time) VALUES ($1, $2, $3, $4)',
+          [det.order_item_id, latestBatch ? latestBatch.id : null, neededForDetail, costAtTime]
+        );
+      }
+    }
 
-      if (stockUpdate.rows.length > 0) {
-        const { quantity, low_stock_threshold } = stockUpdate.rows[0];
-        const currentQty = parseFloat(quantity) || 0;
-        const threshold = parseFloat(low_stock_threshold) || 0;
+    // 2. Update aggregate stock quantity
+    const stockUpdate = await client.query(
+      'UPDATE stock SET quantity = quantity - $1, updated_at = NOW() WHERE id = $2 RETURNING quantity, low_stock_threshold',
+      [req.totalNeeded, stock_id]
+    );
 
-        if (currentQty <= threshold && threshold > 0) {
-          await client.query(
-            'UPDATE stock SET low_stock_at = COALESCE(low_stock_at, NOW()), is_dismissed = false WHERE id = $1',
-            [ingredient.stock_id]
-          );
-        }
+    if (stockUpdate.rows.length > 0) {
+      const { quantity, low_stock_threshold } = stockUpdate.rows[0];
+      const currentQty = parseFloat(quantity) || 0;
+      const threshold = parseFloat(low_stock_threshold) || 0;
+
+      if (currentQty <= threshold && threshold > 0) {
+        await client.query(
+          'UPDATE stock SET low_stock_at = COALESCE(low_stock_at, NOW()), is_dismissed = false WHERE id = $1',
+          [stock_id]
+        );
       }
     }
   }
@@ -73,20 +195,22 @@ async function returnStock(orderId, client) {
 
   for (const usage of usages.rows) {
     // Restore batch
-    await client.query(
-      'UPDATE stock_history SET remaining_quantity = remaining_quantity + $1 WHERE id = $2',
-      [usage.quantity_used, usage.stock_history_id]
-    );
+    if (usage.stock_history_id) {
+      await client.query(
+        'UPDATE stock_history SET remaining_quantity = remaining_quantity + $1 WHERE id = $2',
+        [usage.quantity_used, usage.stock_history_id]
+      );
 
-    // Get stock_id for aggregate update
-    const batch = await client.query('SELECT stock_id FROM stock_history WHERE id = $1', [usage.stock_history_id]);
-    const stockId = batch.rows[0].stock_id;
-
-    // Restore aggregate
-    await client.query(
-      'UPDATE stock SET quantity = quantity + $1, updated_at = NOW() WHERE id = $2',
-      [usage.quantity_used, stockId]
-    );
+      // Get stock_id for aggregate update
+      const batch = await client.query('SELECT stock_id FROM stock_history WHERE id = $1', [usage.stock_history_id]);
+      if (batch.rows.length > 0) {
+        const stockId = batch.rows[0].stock_id;
+        await client.query(
+          'UPDATE stock SET quantity = quantity + $1, updated_at = NOW() WHERE id = $2',
+          [usage.quantity_used, stockId]
+        );
+      }
+    }
   }
 
   // Delete usage records
@@ -227,7 +351,7 @@ router.post('/', authenticateToken, async (req, res) => {
       }
     }
     
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   } finally {
     client.release();
   }
@@ -389,7 +513,7 @@ router.patch('/:id/pay', authenticateToken, async (req, res) => {
     res.json({ success: true, order: orderResult.rows[0] });
   } catch (err) {
     await client.query('ROLLBACK');
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   } finally {
     client.release();
   }
@@ -441,7 +565,7 @@ router.patch('/:id/void', authenticateToken, async (req, res) => {
     res.json({ success: true, order: orderResult.rows[0] });
   } catch (err) {
     await client.query('ROLLBACK');
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   } finally {
     client.release();
   }
@@ -503,7 +627,7 @@ router.patch('/:id/handle-cancel-request', authenticateToken, isAdmin, async (re
     }
   } catch (err) {
     await client.query('ROLLBACK');
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   } finally {
     client.release();
   }
@@ -522,7 +646,7 @@ router.post('/daily-closing', authenticateToken, isAdmin, async (req, res) => {
     res.json({ success: true, message: 'Daily closing complete.' });
   } catch (err) {
     await client.query('ROLLBACK');
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   } finally {
     client.release();
   }
@@ -554,7 +678,7 @@ router.delete('/:id', authenticateToken, isAdmin, async (req, res) => {
     res.json({ success: true, message: 'Order deleted successfully' });
   } catch (err) {
     await client.query('ROLLBACK');
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   } finally {
     client.release();
   }
@@ -680,12 +804,18 @@ router.put('/:id', authenticateToken, async (req, res) => {
       [payment_method || 'Cash', grand_total, req.params.id]
     );
 
+    // Adjust stock if order is Completed
+    if (status === 'Completed') {
+      await returnStock(req.params.id, client);
+      await deductStock(req.params.id, client);
+    }
+
     const updatedOrderRes = await client.query('SELECT * FROM orders WHERE id = $1', [req.params.id]);
     await client.query('COMMIT');
     res.json({ success: true, order: updatedOrderRes.rows[0] });
   } catch (err) {
     await client.query('ROLLBACK');
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   } finally {
     client.release();
   }
