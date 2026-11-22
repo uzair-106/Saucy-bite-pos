@@ -1,0 +1,2511 @@
+import { useEffect, useState, useCallback, useRef } from 'react'
+import axios from '../api'
+import toast from 'react-hot-toast'
+import { CURRENCY } from '../config'
+import ManageCategoriesModal from '../components/ManageCategoriesModal'
+import AddCategoryModal from '../components/AddCategoryModal'
+import OrderDetailModal from '../components/OrderDetailModal'
+import {
+  Search,
+  ShoppingCart,
+  Trash2,
+  ClipboardList,
+  CheckCircle2,
+  Banknote,
+  CreditCard,
+  MoreVertical,
+  Wifi,
+  WifiOff,
+  RefreshCw,
+  Clock,
+  X,
+  ShoppingBag,
+  Edit,
+  Printer,
+  Utensils,
+  Users,
+  ArrowUpDown,
+  ArrowLeft,
+  ChevronUp,
+  ChevronDown,
+  Check,
+  Plus,
+  Settings as SettingsIcon,
+  GripVertical
+} from 'lucide-react'
+import {
+  savePendingOrder,
+  getAllPendingOrders,
+  removePendingOrder
+} from '../utils/db'
+
+import {
+  BRAND_NAME,
+  BRAND_TAGLINE,
+  BRAND_ADDRESS,
+  BRAND_PHONE_DISPLAY,
+  BRAND_PHONE_DISPLAY1,
+  BRAND_WEBSITE,
+  BRAND_LOGO as logo,
+  BRAND_RECEIPT_FOOTER
+} from '../branding'
+import { DEFAULT_PRINT_SETTINGS } from './PrintSlipSettings'
+
+import { usePOS } from '../contexts/POSContext'
+import { useAuth } from '../contexts/AuthContext'
+
+const TAX_RATE = 0
+
+const parseSizeOpt = (str, defaultPrice) => {
+  const numDefault = parseFloat(defaultPrice) || 0;
+  if (typeof str !== 'string') return { name: '', price: numDefault };
+  if (str.includes(':')) {
+    const [name, p] = str.split(':');
+    return { name, price: parseFloat(p) || 0 };
+  }
+  return { name: str, price: numDefault };
+};
+
+export default function POS() {
+  const { user } = useAuth()
+  const {
+    categories,
+    setCategories,
+    items,
+    setItems,
+    cart,
+    setCart,
+    customerInfo,
+    setCustomerInfo,
+    loading,
+    activeCategory,
+    setActiveCategory,
+    search,
+    setSearch,
+    clearCart
+  } = usePOS()
+
+  const [paymentMethod, setPaymentMethod] = useState('Cash')
+  const [holdPaymentMethod, setHoldPaymentMethod] = useState('Cash')
+  const [sizeModalItem, setSizeModalItem] = useState(null)
+  const [sizeModalSelected, setSizeModalSelected] = useState(null)
+  const [confirmModal, setConfirmModal] = useState(false)
+  const [discountMode, setDiscountMode] = useState('percent')
+  const [discountVal, setDiscountVal] = useState('')
+  const [receivedAmount, setReceivedAmount] = useState('')
+  const [completeReceivedAmount, setCompleteReceivedAmount] = useState('')
+  const [showManageCategories, setShowManageCategories] = useState(false)
+  const [showAddCategory, setShowAddCategory] = useState(false)
+  const [processing, setProcessing] = useState(false)
+  const [activeAction, setActiveAction] = useState(null)
+  const [posSettings, setPosSettings] = useState(() => {
+    try {
+      const saved = localStorage.getItem('pos_discount_settings')
+      return saved ? JSON.parse(saved) : { 
+        enableAutoDiscount: false, 
+        defaultDiscountPercent: 0, 
+        defaultType: 'percent', 
+        allowDiscountEdit: true,
+        enableSlipNumber: true,
+        nextSlipNumber: ''
+      }
+    } catch {
+      return { 
+        enableAutoDiscount: false, 
+        defaultDiscountPercent: 0, 
+        defaultType: 'percent', 
+        allowDiscountEdit: true,
+        enableSlipNumber: true,
+        nextSlipNumber: ''
+      }
+    }
+  })
+  const [printSlipSettings, setPrintSlipSettings] = useState(() => {
+    try {
+      const saved = localStorage.getItem('print_slip_settings')
+      return saved ? { ...DEFAULT_PRINT_SETTINGS, ...JSON.parse(saved) } : DEFAULT_PRINT_SETTINGS
+    } catch {
+      return DEFAULT_PRINT_SETTINGS
+    }
+  })
+  const [editingOrderId, setEditingOrderId] = useState(null)
+  const [isOnline, setIsOnline] = useState(navigator.onLine)
+  const [pendingCount, setPendingCount] = useState(0)
+  const [syncing, setSyncing] = useState(false)
+  const [isCartOpen, setIsCartOpen] = useState(false)
+  const [isTakeawayOpen, setIsTakeawayOpen] = useState(false)
+  const [isDineInOpen, setIsDineInOpen] = useState(false)
+  const [isDeliveryOpen, setIsDeliveryOpen] = useState(false)
+  const [showMobileMenu, setShowMobileMenu] = useState(false)
+  const [holdOrders, setHoldOrders] = useState([])
+  const [selectedOrder, setSelectedOrder] = useState(null)
+  const [showOrderDetails, setShowOrderDetails] = useState(false)
+  const [orderToComplete, setOrderToComplete] = useState(null)
+  const [completePaymentMethod, setCompletePaymentMethod] = useState('Cash')
+  const receiptRef = useRef(null)
+
+  // Developer Settings for POS: Single item click & Duplicate protection
+  const [singleItemClickBehavior, setSingleItemClickBehavior] = useState(() => {
+    try {
+      return localStorage.getItem('single_item_click_behavior') || 'direct'
+    } catch {
+      return 'direct'
+    }
+  })
+  const [duplicateProtectionEnabled, setDuplicateProtectionEnabled] = useState(() => {
+    try {
+      const saved = localStorage.getItem('duplicate_item_protection')
+      return saved !== null ? saved === 'true' : true
+    } catch {
+      return true
+    }
+  })
+  const recentAddClicksRef = useRef(new Map())
+
+  useEffect(() => {
+    axios.get('/api/settings/single_item_click_behavior')
+      .then(res => {
+        if (res.data?.value) {
+          setSingleItemClickBehavior(res.data.value)
+          localStorage.setItem('single_item_click_behavior', res.data.value)
+        }
+      })
+      .catch(() => {})
+
+    axios.get('/api/settings/duplicate_item_protection')
+      .then(res => {
+        if (typeof res.data?.value === 'boolean') {
+          setDuplicateProtectionEnabled(res.data.value)
+          localStorage.setItem('duplicate_item_protection', String(res.data.value))
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  // --- Dine-In Table Management State ---
+  const DEFAULT_TABLES = [
+    { id: 't-1', name: 'Table 1', capacity: 4, floor: 'Main Hall', orderIndex: 1 },
+    { id: 't-2', name: 'Table 2', capacity: 4, floor: 'Main Hall', orderIndex: 2 },
+    { id: 't-3', name: 'Table 3', capacity: 2, floor: 'Main Hall', orderIndex: 3 },
+    { id: 't-4', name: 'Table 4', capacity: 6, floor: 'Main Hall', orderIndex: 4 },
+    { id: 't-5', name: 'Table 5', capacity: 4, floor: 'Main Hall', orderIndex: 5 },
+    { id: 't-6', name: 'Table 6', capacity: 4, floor: 'Main Hall', orderIndex: 6 },
+    { id: 't-7', name: 'Table 7', capacity: 8, floor: 'Family Section', orderIndex: 7 },
+    { id: 't-8', name: 'Table 8', capacity: 2, floor: 'Main Hall', orderIndex: 8 },
+    { id: 't-9', name: 'Table 9', capacity: 4, floor: 'Main Hall', orderIndex: 9 },
+    { id: 't-10', name: 'Table 10', capacity: 6, floor: 'Family Section', orderIndex: 10 }
+  ];
+
+  const [tables, setTables] = useState(() => {
+    try {
+      const saved = localStorage.getItem('restaurant_tables');
+      return saved ? JSON.parse(saved) : DEFAULT_TABLES;
+    } catch {
+      return DEFAULT_TABLES;
+    }
+  });
+
+  const [tableSelectionEnabled, setTableSelectionEnabled] = useState(() => {
+    try {
+      const saved = localStorage.getItem('table_selection_settings');
+      return saved ? JSON.parse(saved).enabled !== false : true;
+    } catch {
+      return true;
+    }
+  });
+
+  const [showTableSelection, setShowTableSelection] = useState(() => {
+    try {
+      const savedSettings = localStorage.getItem('table_selection_settings');
+      const isEnabled = savedSettings ? JSON.parse(savedSettings).enabled !== false : true;
+      return isEnabled && customerInfo.orderType === 'Dine-in' && !customerInfo.tableNumber;
+    } catch {
+      return false;
+    }
+  });
+
+  const [currentTime, setCurrentTime] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentTime(Date.now());
+    }, 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const getElapsedTimeString = (createdAt) => {
+    if (!createdAt) return '';
+    const start = new Date(createdAt).getTime();
+    if (isNaN(start)) return '';
+    const elapsedMinutes = Math.max(0, Math.floor((currentTime - start) / 60000));
+    const hours = Math.floor(elapsedMinutes / 60);
+    const mins = elapsedMinutes % 60;
+    if (hours > 0) {
+      if (mins === 0) return `Running for ${hours} hour${hours > 1 ? 's' : ''}`;
+      return `Running for ${hours} hour${hours > 1 ? 's' : ''} ${mins} minute${mins > 1 ? 's' : ''}`;
+    }
+    return `Running for ${elapsedMinutes} minute${elapsedMinutes !== 1 ? 's' : ''}`;
+  };
+
+  // Table Management State
+  const [showTableManageModal, setShowTableManageModal] = useState(false);
+  const [manageList, setManageList] = useState([]);
+  const [draggedManageIdx, setDraggedManageIdx] = useState(null);
+  const [editingTableId, setEditingTableId] = useState(null);
+  const [editTableForm, setEditTableForm] = useState({ name: '', capacity: 4, floor: 'Main Hall' });
+  const [showNewTableForm, setShowNewTableForm] = useState(false);
+  const [newTableForm, setNewTableForm] = useState({ name: '', capacity: 4, floor: 'Main Hall' });
+
+  const openTableManager = () => {
+    setManageList([...tables].sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0)));
+    setShowNewTableForm(false);
+    setEditingTableId(null);
+    setShowTableManageModal(true);
+  };
+
+  const handleMoveManageItem = (fromIdx, toIdx) => {
+    if (toIdx < 0 || toIdx >= manageList.length) return;
+    const updated = [...manageList];
+    const [moved] = updated.splice(fromIdx, 1);
+    updated.splice(toIdx, 0, moved);
+    setManageList(updated);
+  };
+
+  const handleSaveManageInline = (tblId) => {
+    if (!editTableForm.name.trim()) return toast.error('Table name is required');
+    const updated = manageList.map(t =>
+      t.id === tblId ? { ...t, name: editTableForm.name.trim(), capacity: parseInt(editTableForm.capacity, 10) || 4, floor: editTableForm.floor || 'Main Hall' } : t
+    );
+    setManageList(updated);
+    setEditingTableId(null);
+    toast.success('Table updated in list');
+  };
+
+  const handleDeleteManageItem = (tblId, tblName) => {
+    if (window.confirm(`Are you sure you want to delete "${tblName}"?`)) {
+      const updated = manageList.filter(t => t.id !== tblId);
+      setManageList(updated);
+      if (customerInfo.tableNumber === tblName) {
+        setCustomerInfo(prev => ({ ...prev, tableNumber: '' }));
+      }
+      toast.success(`Removed ${tblName}`);
+    }
+  };
+
+  const handleAddNewTableToManage = (e) => {
+    e.preventDefault();
+    if (!newTableForm.name.trim()) return toast.error('Table name is required');
+    const newTbl = {
+      id: 't-' + Date.now(),
+      name: newTableForm.name.trim(),
+      capacity: parseInt(newTableForm.capacity, 10) || 4,
+      floor: newTableForm.floor || 'Main Hall',
+      orderIndex: manageList.length + 1
+    };
+    setManageList(prev => [...prev, newTbl]);
+    setNewTableForm({ name: '', capacity: 4, floor: 'Main Hall' });
+    setShowNewTableForm(false);
+    toast.success(`Added ${newTbl.name}`);
+  };
+
+  const handleSaveAllTableManager = () => {
+    const reordered = manageList.map((t, idx) => ({ ...t, orderIndex: idx + 1 }));
+    saveTables(reordered);
+    setShowTableManageModal(false);
+  };
+
+  const handleTableSelect = (tbl) => {
+    const activeOrder = holdOrders.find(
+      o => o.order_type === 'Dine-in' && o.table_number === tbl.name
+    );
+
+    if (activeOrder) {
+      // Reopen active order for this occupied table
+      handleEditOrder(activeOrder);
+      setCustomerInfo(prev => ({
+        ...prev,
+        orderType: 'Dine-in',
+        tableNumber: tbl.name
+      }));
+      setShowTableSelection(false);
+      toast.success(`Reopened ${tbl.name} (Order #${activeOrder.slip_number || activeOrder.id})`);
+    } else {
+      // Select available table
+      setCustomerInfo(prev => ({
+        ...prev,
+        orderType: 'Dine-in',
+        tableNumber: tbl.name
+      }));
+      if (editingOrderId) {
+        setEditingOrderId(null);
+      }
+      setShowTableSelection(false);
+      toast.success(`Selected ${tbl.name}`);
+    }
+  };
+
+  const fetchTableData = useCallback(async () => {
+    try {
+      const [tRes, sRes] = await Promise.all([
+        axios.get('/api/settings/restaurant_tables').catch(() => null),
+        axios.get('/api/settings/table_selection_settings').catch(() => null)
+      ]);
+      if (tRes?.data?.value && Array.isArray(tRes.data.value) && tRes.data.value.length > 0) {
+        setTables(tRes.data.value);
+        localStorage.setItem('restaurant_tables', JSON.stringify(tRes.data.value));
+      }
+      if (sRes?.data?.value && typeof sRes.data.value.enabled === 'boolean') {
+        setTableSelectionEnabled(sRes.data.value.enabled);
+        localStorage.setItem('table_selection_settings', JSON.stringify(sRes.data.value));
+      }
+    } catch (err) {
+      console.warn('Could not fetch table settings from server, using cached', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchTableData();
+  }, [fetchTableData]);
+
+  const saveTables = async (newTables) => {
+    setTables(newTables);
+    localStorage.setItem('restaurant_tables', JSON.stringify(newTables));
+    try {
+      await axios.post('/api/settings/restaurant_tables', newTables);
+      toast.success('Table configuration saved');
+    } catch (err) {
+      console.error('Failed to save tables on server:', err);
+    }
+  };
+
+  const saveTableSettings = async (enabled) => {
+    setTableSelectionEnabled(enabled);
+    localStorage.setItem('table_selection_settings', JSON.stringify({ enabled }));
+    try {
+      await axios.post('/api/settings/table_selection_settings', { enabled });
+      toast.success(`Table selection interface ${enabled ? 'enabled' : 'disabled'}`);
+    } catch (err) {
+      console.error('Failed to save table settings on server:', err);
+    }
+  };
+
+  const handleOrderTypeChange = (type) => {
+    setCustomerInfo(prev => ({
+      ...prev,
+      orderType: type,
+      tableNumber: type === 'Dine-in' ? prev.tableNumber : ''
+    }));
+
+    if (type === 'Dine-in') {
+      if (tableSelectionEnabled && !customerInfo.tableNumber) {
+        setShowTableSelection(true);
+      }
+    } else {
+      setShowTableSelection(false);
+    }
+  };
+
+
+
+  const handleCompleteOrder = async (shouldPrint = true) => {
+    if (!orderToComplete) return
+    if (completePaymentMethod === 'Pending') {
+      setOrderToComplete(null)
+      setCompleteReceivedAmount('')
+      return
+    }
+    setProcessing(true)
+    setActiveAction(shouldPrint ? 'complete_print' : 'complete')
+    try {
+      await axios.patch(`/api/orders/${orderToComplete.id}/pay`, { payment_method: completePaymentMethod })
+      toast.success('Order Completed successfully')
+      
+      // Print thermal slip if requested
+      if (isOnline && shouldPrint) {
+        printThermalSlip(completePaymentMethod, orderToComplete.id, orderToComplete.slip_number, completeReceivedAmount, orderToComplete)
+      }
+
+      setOrderToComplete(null)
+      setCompleteReceivedAmount('')
+      loadHeldOrders()
+    } catch (err) {
+      toast.error(err.response?.data?.error || err.message)
+    } finally {
+      setProcessing(false)
+      setActiveAction(null)
+    }
+  }
+
+  const loadHeldOrders = useCallback(() => {
+    axios.get('/api/orders', { params: { status: 'Hold', limit: 50 } })
+      .then(res => setHoldOrders(res.data))
+      .catch(err => console.error('Error fetching hold orders for pos:', err))
+  }, [])
+
+  useEffect(() => {
+    loadHeldOrders()
+    const interval = setInterval(loadHeldOrders, 30000)
+    return () => clearInterval(interval)
+  }, [loadHeldOrders])
+
+  // Auto-open sections based on holdOrders is removed to prevent forced re-opening
+
+  // Check for edit parameter in URL
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const editId = params.get('edit')
+    if (editId) {
+      setEditingOrderId(editId)
+      // Fetch order details to populate cart
+      axios.get(`/api/orders/${editId}`)
+        .then(res => {
+          const order = res.data
+          // Map order items to cart format
+          const loadedCart = order.items.map(item => ({
+            id: item.item_id,
+            cartId: item.cartId || item.item_id.toString(), // We might need to handle size-based cartIds
+            name: item.item_name,
+            price: parseFloat(item.unit_price),
+            qty: item.qty
+          }))
+          setCart(loadedCart)
+          setCustomerInfo({
+            name: order.customer_name || '',
+            phone: order.customer_phone || '',
+            address: order.customer_address || '',
+            discount: order.discount || '',
+            orderType: order.order_type || 'Dine-in',
+            tableNumber: order.table_number || '',
+            orderTaker: order.order_taker || '',
+            deliveryBoy: order.delivery_boy || '',
+            orderNote: order.order_note || ''
+          })
+          setPaymentMethod(order.status === 'Hold' ? 'Hold' : 'Cash')
+        })
+        .catch(err => {
+          console.error('Error loading order for edit:', err)
+          toast.error('Failed to load order for editing')
+        })
+    }
+  }, [])
+
+  const handleEditOrder = (order) => {
+    setEditingOrderId(order.id)
+    const loadedCart = (order.items || []).map(item => ({
+      id: item.item_id,
+      cartId: item.cartId || item.item_id.toString(),
+      name: item.item_name,
+      price: parseFloat(item.unit_price),
+      qty: item.qty
+    }))
+    setCart(loadedCart)
+    setCustomerInfo({
+      name: order.customer_name || '',
+      phone: order.customer_phone || '',
+      address: order.customer_address || '',
+      discount: order.discount || '',
+      orderType: order.order_type || 'Dine-in',
+      tableNumber: order.table_number || '',
+      orderTaker: order.order_taker || '',
+      deliveryBoy: order.delivery_boy || '',
+      orderNote: order.order_note || ''
+    })
+    setPaymentMethod(order.status === 'Hold' ? 'Hold' : 'Cash')
+    setIsCartOpen(true) // Open the cart/cart-slider
+  }
+
+  // Network status monitoring
+  useEffect(() => {
+    const online = () => setIsOnline(true)
+    const offline = () => setIsOnline(false)
+    window.addEventListener('online', online)
+    window.addEventListener('offline', offline)
+    return () => {
+      window.removeEventListener('online', online)
+      window.removeEventListener('offline', offline)
+    }
+  }, [])
+
+  // Sync pending orders when coming online
+  useEffect(() => {
+    if (isOnline) {
+      syncPendingOrders()
+    }
+    // Update pending count
+    getAllPendingOrders().then(orders => setPendingCount(orders.length))
+  }, [isOnline])
+
+  const syncPendingOrders = async () => {
+    const orders = await getAllPendingOrders()
+    if (orders.length === 0) return
+
+    setSyncing(true)
+    let successCount = 0
+    for (const order of orders) {
+      try {
+        await axios.post('/api/orders', order)
+        await removePendingOrder(order.client_order_id)
+        successCount++
+      } catch (err) {
+        console.error('Failed to sync order:', order.client_order_id, err)
+      }
+    }
+    if (successCount > 0) {
+      toast.success(`Synced ${successCount} offline orders!`)
+    }
+    setSyncing(false)
+    const remaining = await getAllPendingOrders()
+    setPendingCount(remaining.length)
+  }
+
+  // Filter items locally based on activeCategory and search
+  const filteredItems = items.filter(item => {
+    const matchesCategory = activeCategory === 'All' || item.category_name === activeCategory || item.category === activeCategory;
+    const matchesSearch = !search ||
+      item.name.toLowerCase().includes(search.toLowerCase()) ||
+      (item.category_name && item.category_name.toLowerCase().includes(search.toLowerCase()));
+    return matchesCategory && matchesSearch;
+  });
+
+  // Cart computations
+  const subtotal = cart.reduce((sum, i) => sum + i.price * i.qty, 0)
+  const tax = subtotal * TAX_RATE
+  const total = subtotal + tax
+
+  // Auto-fill orderTaker if empty
+  useEffect(() => {
+    if (!customerInfo.orderTaker && (user?.username || user?.name)) {
+      setCustomerInfo(prev => ({ ...prev, orderTaker: user?.username || user?.name || '' }))
+    }
+  }, [user, customerInfo.orderTaker, setCustomerInfo])
+
+  const handleDiscountChange = useCallback((val, mode = discountMode) => {
+    let num = parseFloat(val) || 0
+    if (num < 0) {
+      toast.error('Discount cannot be negative')
+      setDiscountVal('')
+      setCustomerInfo(prev => ({ ...prev, discount: '' }))
+      return
+    }
+
+    if (mode === 'percent') {
+      if (num > 100) {
+        toast.error('Discount percentage cannot exceed 100%')
+        num = 100
+        val = '100'
+      }
+      setDiscountVal(val)
+      const calculatedAmount = (subtotal * num) / 100
+      setCustomerInfo(prev => ({ ...prev, discount: calculatedAmount > 0 ? calculatedAmount.toFixed(2) : '' }))
+    } else {
+      if (num > subtotal && subtotal > 0) {
+        toast.error(`Discount cannot exceed order total (${CURRENCY}${subtotal.toFixed(2)})`)
+        num = subtotal
+        val = subtotal.toFixed(2)
+      }
+      setDiscountVal(val)
+      setCustomerInfo(prev => ({ ...prev, discount: num > 0 ? num.toFixed(2) : '' }))
+    }
+  }, [subtotal, discountMode, setCustomerInfo])
+
+  const fetchPosSettings = useCallback(async () => {
+    try {
+      const res = await axios.get('/api/settings/pos_discount')
+      if (res.data?.value) {
+        const merged = {
+          enableSlipNumber: true,
+          nextSlipNumber: '',
+          ...res.data.value
+        }
+        setPosSettings(merged)
+        localStorage.setItem('pos_discount_settings', JSON.stringify(merged))
+        return merged
+      }
+    } catch (err) {
+      console.error('Error fetching POS settings from server:', err)
+    }
+    const saved = localStorage.getItem('pos_discount_settings')
+    const parsed = saved ? JSON.parse(saved) : null
+    if (parsed) setPosSettings(parsed)
+    return parsed
+  }, [])
+
+  useEffect(() => {
+    fetchPosSettings()
+    const fetchPrintSettings = async () => {
+      try {
+        const res = await axios.get('/api/settings/print_slip_settings')
+        if (res.data?.value) {
+          const merged = { ...DEFAULT_PRINT_SETTINGS, ...res.data.value }
+          setPrintSlipSettings(merged)
+          localStorage.setItem('print_slip_settings', JSON.stringify(merged))
+        }
+      } catch (err) {
+        console.error('Error fetching print slip settings in POS:', err)
+      }
+    }
+    fetchPrintSettings()
+  }, [fetchPosSettings])
+
+  // Handle system-wide auto-discount settings when opening confirm modal
+  useEffect(() => {
+    if (confirmModal) {
+      const applySettings = (settings) => {
+        if (!settings) return
+        if (settings.enableAutoDiscount && settings.defaultDiscountPercent > 0) {
+          const pct = settings.defaultDiscountPercent
+          const mode = settings.defaultType || 'percent'
+          setDiscountMode(mode)
+          setDiscountVal(pct.toString())
+          if (mode === 'percent') {
+            const calcAmt = (subtotal * pct) / 100
+            setCustomerInfo(prev => ({ ...prev, discount: calcAmt > 0 ? calcAmt.toFixed(2) : '' }))
+          } else {
+            setCustomerInfo(prev => ({ ...prev, discount: pct > 0 ? pct.toFixed(2) : '' }))
+          }
+        } else if (settings.defaultType) {
+          setDiscountMode(settings.defaultType)
+        }
+      }
+
+      fetchPosSettings().then(settings => {
+        if (settings) applySettings(settings)
+      })
+    }
+  }, [confirmModal, subtotal, setCustomerInfo, fetchPosSettings])
+
+  // Keep percentage discount updated if subtotal changes while modal is open
+  useEffect(() => {
+    if (confirmModal && discountMode === 'percent' && discountVal) {
+      const num = parseFloat(discountVal) || 0
+      const calculatedAmount = (subtotal * num) / 100
+      setCustomerInfo(prev => ({ ...prev, discount: calculatedAmount > 0 ? calculatedAmount.toFixed(2) : '' }))
+    }
+  }, [subtotal, discountMode, discountVal, confirmModal, setCustomerInfo])
+
+  const addToCart = useCallback((item, sizeOpt = null) => {
+    let cartId = item.id.toString()
+    let finalName = item.name
+    let finalPrice = parseFloat(item.price)
+
+    if (sizeOpt) {
+      cartId = sizeOpt.name === 'Regular' ? item.id.toString() : `${item.id}-${sizeOpt.name}`
+      finalName = sizeOpt.name === 'Regular' ? item.name : `${item.name} (${sizeOpt.name})`
+      finalPrice = sizeOpt.price
+    }
+
+    // 1. Rapid double-click protection (5 seconds window)
+    if (duplicateProtectionEnabled) {
+      const now = Date.now()
+      const lastClick = recentAddClicksRef.current.get(cartId) || 0
+      if (now - lastClick < 5000) {
+        toast.error(`Please wait. Double-click protection active for "${finalName}".`, { id: `protect-${cartId}` })
+        return
+      }
+      recentAddClicksRef.current.set(cartId, now)
+    }
+
+    setIsCartOpen(true)
+    setCart(prev => {
+      const ex = prev.find(c => c.cartId === cartId)
+      if (ex) {
+        if (duplicateProtectionEnabled) {
+          toast.error(`"${finalName}" is already in the cart. Use +/- to adjust quantity.`, { id: `dup-${cartId}` })
+          return prev // Do not automatically increase quantity
+        }
+        return prev.map(c => c.cartId === cartId ? { ...c, qty: c.qty + 1 } : c)
+      }
+      return [...prev, { ...item, cartId, name: finalName, price: finalPrice, qty: 1 }]
+    })
+  }, [duplicateProtectionEnabled])
+
+  const updateQty = (cartId, delta) => {
+    setCart(prev => prev
+      .map(c => c.cartId === cartId ? { ...c, qty: c.qty + delta } : c)
+      .filter(c => c.qty > 0)
+    )
+  }
+
+  // clearCart is now handled by POSContext
+
+  const handlePayClick = (method = paymentMethod) => {
+    if (cart.length === 0) return toast.error('Cart is empty!')
+    setPaymentMethod(method)
+    setConfirmModal(true)
+  }
+
+  const submitOrder = async (method = paymentMethod, shouldPrint = true) => {
+    if (cart.length === 0) return
+    const finalDiscount = parseFloat(customerInfo.discount) || 0;
+    if (finalDiscount < 0) {
+      toast.error('Discount cannot be negative.');
+      return;
+    }
+    if (finalDiscount > subtotal && subtotal > 0) {
+      toast.error(`Invalid discount! Discount (${CURRENCY}${finalDiscount.toFixed(2)}) cannot exceed order subtotal (${CURRENCY}${subtotal.toFixed(2)}).`);
+      return;
+    }
+    const finalTotal = total - finalDiscount;
+    if (finalTotal < 0) {
+      toast.error('Payable total cannot be negative.');
+      return;
+    }
+
+    setProcessing(true)
+    setActiveAction(shouldPrint ? 'place_print' : 'place')
+
+    try {
+      const orderData = {
+        items: cart.map(c => ({ id: c.id, name: c.name, qty: c.qty, price: c.price })),
+        subtotal: parseFloat(subtotal.toFixed(2)),
+        tax: parseFloat(tax.toFixed(2)),
+        grand_total: parseFloat(finalTotal.toFixed(2)),
+        payment_method: method === 'Hold' ? holdPaymentMethod : method,
+        status: method === 'Hold' ? 'Hold' : 'Completed',
+        customer_name: customerInfo.name,
+        customer_phone: customerInfo.phone,
+        customer_address: customerInfo.address,
+        discount: finalDiscount,
+        client_order_id: crypto.randomUUID(),
+        order_type: customerInfo.orderType,
+        table_number: customerInfo.tableNumber,
+        order_taker: customerInfo.orderTaker,
+        delivery_boy: customerInfo.deliveryBoy,
+        order_note: customerInfo.orderNote
+      }
+
+      let res;
+      if (editingOrderId) {
+        res = await axios.put(`/api/orders/${editingOrderId}`, orderData)
+      } else {
+        if (!isOnline) {
+          // Offline mode
+          await savePendingOrder(orderData)
+          setPendingCount(prev => prev + 1)
+          toast.success('Offline! Order saved locally and will sync when online.', { duration: 5000 })
+          // We still "print" but it's offline
+          if (shouldPrint) {
+            printThermalSlip(method, 'OFFLINE-' + orderData.client_order_id.slice(0, 8), '-', receivedAmount)
+          }
+        } else {
+          try {
+            res = await axios.post('/api/orders', orderData)
+          } catch (netErr) {
+            // ONLY Save offline if it's a REAL network error (no response)
+            // If the server responded with 500, it's a BUG, not an offline issue.
+            if (!netErr.response) {
+              console.error('Network error during order submission, saving offline:', netErr)
+              await savePendingOrder(orderData)
+              setPendingCount(prev => prev + 1)
+              toast.error('Network Error! Order saved locally for later sync.')
+              if (shouldPrint) {
+                printThermalSlip(method, 'OFFLINE-' + orderData.client_order_id.slice(0, 8), '-', receivedAmount)
+              }
+              throw netErr
+            } else {
+              // Server error (500 etc) - do not save offline, just show error
+              throw netErr
+            }
+          }
+        }
+      }
+
+      const orderId = res?.data?.order?.id || editingOrderId || 'N/A'
+      const slipNumber = res?.data?.order?.slip_number || '-'
+      if (isOnline) {
+        toast.success(method === 'Hold' ? 'Order placed into Live Orders!' : 'Order Paid & Settled!', { duration: 3000 })
+        if (shouldPrint) {
+          printThermalSlip(method, orderId, slipNumber, receivedAmount)
+        }
+      }
+
+      // Cleanup
+      setCart([])
+      setEditingOrderId(null)
+      setIsCartOpen(false)
+      window.history.replaceState({}, '', '/pos')
+      setPaymentMethod('Cash')
+      setConfirmModal(false)
+      setDiscountVal('')
+      setReceivedAmount('')
+      setCustomerInfo({ name: '', phone: '', address: '', discount: '', orderType: 'Dine-in', tableNumber: '', orderTaker: user?.username || user?.name || '', deliveryBoy: '', orderNote: '' })
+      
+      if (customerInfo.orderType === 'Takeaway') setIsTakeawayOpen(true)
+      if (customerInfo.orderType === 'Delivery') setIsDeliveryOpen(true)
+
+      // Instantly load new orders
+      loadHeldOrders()
+      window.dispatchEvent(new Event('order_placed'))
+    } catch (err) {
+      if (isOnline) {
+        console.error('Order failed:', err)
+        toast.error('Order error: ' + (err?.response?.data?.error || err.message || 'Please try again'))
+      } else {
+        // Silently handle if we already saved offline
+      }
+    } finally {
+      setProcessing(false)
+      setActiveAction(null)
+    }
+  }
+
+  const printThermalSlip = (method, orderId, slipNumber, cashPaid = receivedAmount, customOrderData = null) => {
+    const now2 = customOrderData?.created_at ? new Date(customOrderData.created_at) : new Date()
+    const paymentLabel = method === 'Hold' ? `Hold (${holdPaymentMethod})` : method;
+    const paidNum = parseFloat(cashPaid) || 0;
+
+    const itemsList = customOrderData?.items || cart;
+    const subTotalVal = customOrderData ? parseFloat(customOrderData.subtotal || 0) : subtotal;
+    const discountValAmt = customOrderData ? parseFloat(customOrderData.discount || 0) : (parseFloat(customerInfo.discount) || 0);
+    const totalVal = customOrderData ? parseFloat(customOrderData.grand_total || 0) : (total - discountValAmt);
+
+    const custName = customOrderData ? customOrderData.customer_name : customerInfo.name;
+    const custPhone = customOrderData ? customOrderData.customer_phone : customerInfo.phone;
+    const custAddress = customOrderData ? customOrderData.customer_address : customerInfo.address;
+    const custOrderTaker = customOrderData ? customOrderData.order_taker : customerInfo.orderTaker;
+    const custDeliveryBoy = customOrderData ? customOrderData.delivery_boy : customerInfo.deliveryBoy;
+    const custOrderNote = customOrderData ? customOrderData.order_note : customerInfo.orderNote;
+    const custOrderType = customOrderData ? customOrderData.order_type : customerInfo.orderType;
+    const custTableNumber = customOrderData ? customOrderData.table_number : customerInfo.tableNumber;
+
+    const changeNum = Math.max(0, paidNum - totalVal);
+
+    const itemRows = itemsList.map((item, index) => `
+      <div class="row">
+        <span class="item-name">${index + 1}. ${item.name || item.item_name}</span>
+        <span class="item-qty">${item.qty}</span>
+        <span class="item-price">${CURRENCY}${parseFloat((item.price || item.unit_price) * item.qty).toFixed(2)}</span>
+      </div>`).join('')
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8"/>
+  <title>${BRAND_NAME} Receipt</title>
+  <style>
+    /* 72mm thermal roll = ~272px printable area */
+    @page {
+      size: 80mm auto;
+      margin: 0;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-weight: bold; }
+    body {
+      width: 100%;
+      font-family: Tahoma, Geneva, sans-serif;
+      font-size: 12px;
+      color: #000;
+      background: #fff;
+      padding: 2px 10px 6px 15px;
+    }
+    .center { text-align: center; }
+    h2 { font-size: 14px; font-weight: bold; margin-bottom: 4px; }
+    .sub { font-size: 11px; color: #000; margin-bottom: 2px; }
+    .divider {
+      border-top: 1px dashed #000;
+      margin: 6px 0;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      padding: 2px 0;
+      font-size: 12px;
+    }
+    .item-name {
+      flex: 2;
+      margin-right: 2px;
+      word-break: break-word;
+    }
+    .item-qty {
+      width: 30px;
+      text-align: center;
+      margin-right: 2px;
+    }
+    .item-price { 
+      flex: 1.2;
+      text-align: right; 
+      white-space: nowrap; 
+      overflow: hidden;
+    }
+    .total-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 2px 0;
+    }
+    .grand {
+      font-size: 16px;
+      font-weight: bold;
+      border-top: 2px solid #000;
+      border-bottom: 2px solid #000;
+      padding: 4px 0;
+      margin: 4px 0;
+    }
+    .footer { margin-top: 8px; font-size: 11px; color: #000; }
+    .dotted { border-top: 1px dotted #000; margin: 6px 0; }
+  </style>
+</head>
+<body>
+  <div class="center">
+    ${printSlipSettings?.show_logo !== false ? `<img src="${logo}" style="width: 50%; max-height: 90px; object-fit: contain; margin-top: 1px; margin-bottom: 2px;" />` : ''}
+    ${printSlipSettings?.show_name_top !== false ? `<div style="font-size: 16px; font-weight: 900; letter-spacing: 0.5px; margin-bottom: 2px;">${printSlipSettings?.restaurant_name || BRAND_NAME}</div>` : ''}
+    ${printSlipSettings?.show_tagline && printSlipSettings?.restaurant_tagline ? `<div style="font-size: 10px; font-weight: bold; text-transform: uppercase; margin-bottom: 2px;">${printSlipSettings.restaurant_tagline}</div>` : ''}
+    ${printSlipSettings?.show_opening_time && printSlipSettings?.opening_time ? `<p class="sub">Open: ${printSlipSettings.opening_time}</p>` : ''}
+    ${printSlipSettings?.show_address_top && printSlipSettings?.restaurant_address ? `<p class="sub">${printSlipSettings.restaurant_address}</p>` : ''}
+    ${posSettings?.enableSlipNumber !== false ? `
+    <div style="margin: 4px 0; font-size: 18px; font-weight: 900;">
+      Order #${slipNumber && slipNumber !== '-' ? slipNumber : orderId}
+    </div>
+    ` : ''}
+    ${custOrderType === 'Dine-in' && custTableNumber ? `<div style="font-size: 16px; font-weight: 900; margin-bottom: 2px;">Table: ${custTableNumber}</div>` : ''}
+    <p class="sub" style="margin-bottom: 2px;">${now2.toLocaleDateString()} ${now2.toLocaleTimeString()}</p>
+    <div style="font-size: 12px; font-weight: bold; margin-top: 2px; margin-bottom: 2px; text-transform: uppercase;">
+      ${custOrderType}
+    </div>
+  </div>
+  ${custName || custPhone || custAddress || custOrderTaker || custDeliveryBoy || custOrderNote ? `
+  <div class="divider"></div>
+  <div style="text-align: left; font-size: 11px;">
+    ${custName ? `<p style="margin: 2px 0;"><strong>Customer:</strong> ${custName}</p>` : ''}
+    ${custPhone ? `<p style="margin: 2px 0;"><strong>Phone:</strong> ${custPhone}</p>` : ''}
+    ${custAddress ? `<p style="margin: 2px 0;"><strong>Address:</strong> ${custAddress}</p>` : ''}
+    ${custOrderTaker ? `<p style="margin: 2px 0;"><strong>Order Taker:</strong> ${custOrderTaker}</p>` : ''}
+    ${custDeliveryBoy ? `<p style="margin: 2px 0;"><strong>Delivery Boy:</strong> ${custDeliveryBoy}</p>` : ''}
+    ${custOrderNote ? `<p style="margin: 2px 0;"><strong>Notes:</strong> ${custOrderNote}</p>` : ''}
+  </div>
+  ` : ''}
+  <div class="divider"></div>
+  <div class="row" style="font-weight:bold;">
+    <span class="item-name">Item</span>
+    <span class="item-qty">QTY</span>
+    <span class="item-price">Amount</span>
+  </div>
+  <div class="divider"></div>
+  ${itemRows}
+  <div class="divider"></div>
+  <div class="total-row"><span>Total Items</span><span>${itemsList.reduce((s, c) => s + c.qty, 0)}</span></div>
+  <div class="total-row"><span>Subtotal</span><span>${CURRENCY}${subTotalVal.toFixed(2)}</span></div>
+  ${discountValAmt > 0 ? `<div class="total-row"><span>Discount ${subTotalVal > 0 ? `(${parseFloat(((discountValAmt / subTotalVal) * 100).toFixed(2))}%)` : ''}</span><span>-${CURRENCY}${discountValAmt.toFixed(2)}</span></div>` : ''}
+  <div class="total-row grand"><span>TOTAL</span><span>${CURRENCY}${totalVal.toFixed(2)}</span></div>
+  <div class="total-row"><span>Payment</span><span>${paymentLabel}</span></div>
+  ${paidNum > 0 ? `
+  <div class="total-row"><span>Cash Received</span><span>${CURRENCY}${paidNum.toFixed(2)}</span></div>
+  <div class="total-row"><span>Change Return</span><span>${CURRENCY}${changeNum.toFixed(2)}</span></div>
+  ` : ''}
+  <div class="dotted"></div>
+  <div class="center footer">
+    <p>Thank you for your order!</p>
+    <p>Come back soon 🍕</p>
+    ${printSlipSettings?.show_name_bottom !== false && printSlipSettings?.restaurant_name ? `<p style="margin-top: 4px; font-weight: bold;">${printSlipSettings.restaurant_name}</p>` : ''}
+    ${printSlipSettings?.show_address_bottom && printSlipSettings?.restaurant_address ? `<p class="sub">${printSlipSettings.restaurant_address}</p>` : ''}
+    ${printSlipSettings?.show_contact_number && printSlipSettings?.restaurant_phone ? `<p class="sub">Tel: ${printSlipSettings.restaurant_phone}</p>` : ''}
+    ${printSlipSettings?.show_additional_contact && printSlipSettings?.additional_contact ? `<p class="sub">Mobile: ${printSlipSettings.additional_contact}</p>` : ''}
+    ${(printSlipSettings?.show_company_website || printSlipSettings?.show_company_phone) ? `
+      <div style="margin-top: 8px; padding-top: 4px; border-top: 1px dotted #888; font-size: 10px; color: #444;">
+        ${printSlipSettings.show_company_website && printSlipSettings.company_website ? `<div>Powered by: ${printSlipSettings.company_website}</div>` : ''}
+        ${printSlipSettings.show_company_phone && printSlipSettings.company_phone ? `<div>Support: ${printSlipSettings.company_phone}</div>` : ''}
+      </div>
+    ` : ''}
+  </div>
+</body>
+</html>`
+
+    // Check printer connection mode
+    let printerCfg = { printer_type: 'usb' }
+    try {
+      const savedP = localStorage.getItem('printer_settings')
+      if (savedP) printerCfg = JSON.parse(savedP)
+    } catch (e) {}
+
+    const triggerIframePrint = () => {
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = 'none';
+      document.body.appendChild(iframe);
+
+      try {
+        const doc = iframe.contentWindow.document;
+        doc.open();
+        doc.write(html);
+        doc.close();
+
+        setTimeout(() => {
+          iframe.contentWindow.focus();
+          iframe.contentWindow.print();
+          setTimeout(() => {
+            if (document.body.contains(iframe)) {
+              document.body.removeChild(iframe);
+            }
+          }, 1000);
+        }, 500);
+      } catch (err) {
+        console.warn('Iframe printing failed:', err);
+        toast.error('Printing failed! Please check browser settings.', { duration: 4000 });
+        if (document.body.contains(iframe)) {
+          document.body.removeChild(iframe);
+        }
+      }
+    };
+
+    if (printerCfg.printer_type === 'network' && printerCfg.printer_ip) {
+      const rawLines = []
+      const center = (str) => ' '.repeat(Math.max(0, Math.floor((32 - str.length) / 2))) + str
+      const row = (l, r) => l + ' '.repeat(Math.max(1, 32 - l.length - r.length)) + r
+
+      if (printSlipSettings?.show_name_top !== false) rawLines.push(center(printSlipSettings?.restaurant_name || BRAND_NAME))
+      if (printSlipSettings?.show_tagline && printSlipSettings?.restaurant_tagline) rawLines.push(center(printSlipSettings.restaurant_tagline))
+      if (printSlipSettings?.show_opening_time && printSlipSettings?.opening_time) rawLines.push(center('Open: ' + printSlipSettings.opening_time))
+      if (printSlipSettings?.show_address_top && printSlipSettings?.restaurant_address) rawLines.push(center(printSlipSettings.restaurant_address))
+      rawLines.push('-'.repeat(32))
+      rawLines.push(row('Order #' + (slipNumber && slipNumber !== '-' ? slipNumber : orderId), custOrderType || ''))
+      if (custTableNumber) rawLines.push('Table: ' + custTableNumber)
+      rawLines.push(now2.toLocaleDateString() + ' ' + now2.toLocaleTimeString())
+      if (custName) rawLines.push('Customer: ' + custName)
+      if (custPhone) rawLines.push('Phone: ' + custPhone)
+      rawLines.push('-'.repeat(32))
+      rawLines.push(row('Item', 'Qty   Amount'))
+      rawLines.push('-'.repeat(32))
+      itemsList.forEach((it, idx) => {
+        const iName = `${idx + 1}. ${it.name || it.item_name}`.slice(0, 18)
+        const iAmt = `${it.qty}  ${parseFloat((it.price || it.unit_price) * it.qty).toFixed(0)}`
+        rawLines.push(row(iName, iAmt))
+      })
+      rawLines.push('-'.repeat(32))
+      rawLines.push(row('Subtotal:', CURRENCY + subTotalVal.toFixed(2)))
+      if (discountValAmt > 0) rawLines.push(row('Discount:', '-' + CURRENCY + discountValAmt.toFixed(2)))
+      rawLines.push(row('TOTAL:', CURRENCY + totalVal.toFixed(2)))
+      rawLines.push(row('Payment:', paymentLabel))
+      rawLines.push('-'.repeat(32))
+      rawLines.push(center('Thank you for your order!'))
+      if (printSlipSettings?.show_name_bottom !== false && printSlipSettings?.restaurant_name) rawLines.push(center(printSlipSettings.restaurant_name))
+      if (printSlipSettings?.show_contact_number && printSlipSettings?.restaurant_phone) rawLines.push(center('Tel: ' + printSlipSettings.restaurant_phone))
+      if (printSlipSettings?.show_company_website && printSlipSettings?.company_website) rawLines.push(center(printSlipSettings.company_website))
+
+      axios.post('/api/settings/print/network', {
+        ip: printerCfg.printer_ip,
+        port: printerCfg.printer_port || 9100,
+        text: rawLines.join('\n')
+      }).then(() => {
+        toast.success(`Slip printed via Network Printer (${printerCfg.printer_ip})`)
+      }).catch(err => {
+        console.warn('Network printing failed, falling back to USB/local print:', err)
+        toast.error(`Network printer (${printerCfg.printer_ip}) unreachable. Falling back to USB print.`)
+        triggerIframePrint()
+      })
+    } else {
+      triggerIframePrint();
+    }
+  }
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const handler = e => {
+      if (e.key === 'Enter') {
+        if (confirmModal && !e.target.matches('textarea')) {
+          e.preventDefault()
+          submitOrder()
+        } else if (!confirmModal && !e.target.matches('input,textarea,select')) {
+          e.preventDefault()
+          handlePayClick('Hold')
+        }
+      }
+      if (e.key === 'Escape') {
+        if (confirmModal) setConfirmModal(false)
+        else clearCart()
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }) // Runs after every render to ensure closures (submitOrder/state) are always perfectly fresh
+
+  const now = new Date()
+
+  return (
+    <>
+      <div className="pos-layout">
+        {/* Left: Products */}
+        <div className="pos-left" style={{ position: 'relative', overflow: 'hidden' }}>
+          {/* Category Tabs */}
+          <div className="category-tabs">
+            <button
+              className={`cat-tab${activeCategory === 'All' ? ' active' : ''}`}
+              onClick={() => setActiveCategory('All')}
+            >All</button>
+            {categories.map(cat => (
+              <button
+                key={cat.id}
+                className={`cat-tab${activeCategory === cat.name ? ' active' : ''}`}
+                onClick={() => setActiveCategory(cat.name)}
+              >{cat.name}</button>
+            ))}
+          </div>
+
+          {/* Top Controls Bar: Search & Back on LEFT, Table Controls & Order Modes on RIGHT */}
+          <div className="pos-top-controls-bar">
+            {/* LEFT SIDE: Back Arrow/Button + Search Bar */}
+            <div className="top-controls-left">
+              {/* If in Takeaway or Delivery: Back-arrow icon beside search bar to return to Dine-In table selection */}
+              {customerInfo.orderType !== 'Dine-in' ? (
+                <button
+                  type="button"
+                  className="btn-back-arrow"
+                  onClick={() => {
+                    handleOrderTypeChange('Dine-in');
+                    setShowTableSelection(true);
+                  }}
+                  title="Back to Dine-In / Tables"
+                >
+                  <ArrowLeft size={16} />
+                </button>
+              ) : (
+                /* If in Dine-In and viewing Menu Items: Back to Tables button */
+                !showTableSelection && tableSelectionEnabled && (
+                  <button
+                    type="button"
+                    className="btn-back-tables"
+                    onClick={() => setShowTableSelection(true)}
+                    title="Return to Table Selection"
+                  >
+                    <ArrowLeft size={14} />
+                    <span>Tables {customerInfo.tableNumber ? `(${customerInfo.tableNumber})` : ''}</span>
+                  </button>
+                )
+              )}
+
+              {/* Search Bar on the Left Side - Completely hidden during table selection mode */}
+              {(!showTableSelection || customerInfo.orderType !== 'Dine-in' || !tableSelectionEnabled) && (
+                <div className="compact-search-box">
+                  <Search className="si" size={15} style={{ color: 'var(--text-muted)' }} />
+                  <input
+                    type="text"
+                    placeholder="Search menu items..."
+                    value={search}
+                    onChange={e => setSearch(e.target.value)}
+                  />
+                  {search && (
+                    <button
+                      type="button"
+                      className="clear-search-btn"
+                      onClick={() => setSearch('')}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* RIGHT SIDE: Table Selection Controls & Order Modes */}
+            <div className="top-controls-right">
+              {/* Existing Table Selection Controls on the Right Side */}
+              {showTableSelection && customerInfo.orderType === 'Dine-in' && tableSelectionEnabled && (
+                <div className="table-selection-controls-inline">
+                  <div className="table-summary-text">
+                    <span className="dot-available">●</span> {tables.filter(tbl => !holdOrders.some(o => o.order_type === 'Dine-in' && o.table_number === tbl.name)).length} Available
+                    <span style={{ margin: '0 4px', opacity: 0.4 }}>|</span>
+                    <span className="dot-occupied">●</span> {tables.filter(tbl => holdOrders.some(o => o.order_type === 'Dine-in' && o.table_number === tbl.name)).length} Booked
+                  </div>
+
+                  {customerInfo.tableNumber && (
+                    <button
+                      type="button"
+                      className="btn-return-menu"
+                      onClick={() => setShowTableSelection(false)}
+                      title="Return to Menu"
+                    >
+                      Menu ({customerInfo.tableNumber}) →
+                    </button>
+                  )}
+
+                  {/* Three-Dot Menu (⋮) for Table Management */}
+                  <button
+                    type="button"
+                    className="btn-table-menu-icon"
+                    onClick={openTableManager}
+                    title="Table Management"
+                  >
+                    <MoreVertical size={16} />
+                  </button>
+                </div>
+              )}
+
+              {/* Dine-In, Takeaway, and Delivery Radio Options on the Right Side */}
+              <div className="compact-order-type-group">
+                {[
+                  { id: 'Dine-in', label: 'Dine-In' },
+                  { id: 'Takeaway', label: 'Takeaway' },
+                  { id: 'Delivery', label: 'Delivery' }
+                ].map(t => {
+                  const isSelected = customerInfo.orderType === t.id;
+                  return (
+                    <label
+                      key={t.id}
+                      className={`compact-order-chip ${isSelected ? 'active' : ''}`}
+                      onClick={() => handleOrderTypeChange(t.id)}
+                    >
+                      <input
+                        type="radio"
+                        name="posCompactOrderType"
+                        value={t.id}
+                        checked={isSelected}
+                        onChange={() => handleOrderTypeChange(t.id)}
+                      />
+                      <span>{t.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {/* Mobile / Category Menu Button when viewing menu */}
+              {(!showTableSelection || customerInfo.orderType !== 'Dine-in') && (
+                <div className="mobile-menu-wrapper" style={{ position: 'relative' }}>
+                  <button 
+                    className="btn btn-secondary btn-icon" 
+                    onClick={() => setShowMobileMenu(!showMobileMenu)}
+                    style={{ width: 32, height: 32, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <MoreVertical size={16} />
+                  </button>
+                  {showMobileMenu && (
+                    <div className="notif-dropdown" style={{ right: 0, top: '100%', width: 200, zIndex: 1000, position: 'absolute' }}>
+                      <button className="dropdown-item" onClick={() => { setShowAddCategory(true); setShowMobileMenu(false); }}>
+                        <span style={{ color: 'var(--red)', fontWeight: 'bold' }}>+ New Type</span>
+                      </button>
+                      <button className="dropdown-item" onClick={() => { setShowManageCategories(true); setShowMobileMenu(false); }}>
+                        Manage Categories
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {showTableSelection && customerInfo.orderType === 'Dine-in' && tableSelectionEnabled ? (
+            /* Dine-In Table Selection Section (Clean Grid, Minimal, No Seat Count) */
+            <div className="table-selection-container">
+              <div className="table-grid">
+                {[...tables]
+                  .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0))
+                  .map(tbl => {
+                    const isSelected = customerInfo.tableNumber === tbl.name;
+                    const activeOrder = holdOrders.find(o => o.order_type === 'Dine-in' && o.table_number === tbl.name);
+                    const isOccupied = !!activeOrder;
+
+                    return (
+                      <div
+                        key={tbl.id}
+                        className={`table-card ${isOccupied ? 'occupied-card' : 'available-card'} ${isSelected ? 'current-selected' : ''}`}
+                        onClick={() => handleTableSelect(tbl)}
+                        title={isOccupied ? `Click to reopen active Order #${activeOrder.slip_number || activeOrder.id}` : `Click to select ${tbl.name}`}
+                      >
+                        <div className="table-card-title">{tbl.name}</div>
+
+                        {isOccupied ? (
+                          <>
+                            <div className="table-booked-pill">Booked</div>
+                            <div className="table-elapsed-time">
+                              {getElapsedTimeString(activeOrder.created_at)}
+                            </div>
+                          </>
+                        ) : (
+                          <div className="table-card-status-available">
+                            Available
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          ) : (
+            <>
+
+              {/* Product grid */}
+              <div className="product-grid">
+                {!loading && filteredItems.filter(i => i.status === 'Active').length === 0 && (
+                  <div style={{ gridColumn: '1 / -1', padding: '60px 20px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    <Search size={48} style={{ marginBottom: 16, opacity: 0.2 }} />
+                    <p style={{ fontSize: 16, fontWeight: 600 }}>No products found</p>
+                    <p style={{ fontSize: 13 }}>Try a different category or search term</p>
+                  </div>
+                )}
+                {loading
+                  ? Array.from({ length: 8 }).map((_, i) => (
+                    <div key={i} className="skeleton" style={{ height: 260, borderRadius: 12 }} />
+                  ))
+                  : filteredItems.filter(i => i.status === 'Active').map(item => {
+                    let sizeOptionsParsed = (item.size_options || []).map(s => parseSizeOpt(s, item.price));
+                    if (sizeOptionsParsed.length === 0) {
+                      sizeOptionsParsed = [{ name: 'Regular', price: parseFloat(item.price) || 0 }];
+                    }
+
+                    const smallOpt = sizeOptionsParsed.find(x => x.name.toUpperCase() === 'S');
+                    const displayPrice = smallOpt 
+                      ? smallOpt.price 
+                      : Math.min(...sizeOptionsParsed.map(x => x.price));
+
+                    const handleItemCardClick = () => {
+                      if (sizeOptionsParsed.length > 1) {
+                        // Multi-size item: Always open size selection modal
+                        setSizeModalItem({ ...item, sizeOptionsParsed });
+                        setSizeModalSelected(sizeOptionsParsed[0].name);
+                      } else {
+                        // Single-size item: Check developer setting
+                        const singleOpt = sizeOptionsParsed[0] || { name: 'Regular', price: parseFloat(item.price) || 0 };
+                        if (singleItemClickBehavior === 'ask') {
+                          setSizeModalItem({ ...item, sizeOptionsParsed });
+                          setSizeModalSelected(singleOpt.name);
+                        } else {
+                          // Direct Add to Cart
+                          addToCart(item, singleOpt);
+                        }
+                      }
+                    };
+
+                    return (
+                      <div key={item.id} className="product-card" title={item.name} onClick={handleItemCardClick}>
+                        {item.image_url && (
+                          <img
+                            src={item.image_url}
+                            alt={item.name}
+                            onError={e => { e.target.style.display = 'none' }}
+                          />
+                        )}
+                        <div className="product-card-info">
+                          <h4>{item.name}</h4>
+                          {sizeOptionsParsed.length > 0 && (
+                            <div style={{ display: 'flex', gap: 4, marginBottom: 8, flexWrap: 'wrap' }}>
+                              {sizeOptionsParsed.map(sz => (
+                                <span
+                                  key={sz.name}
+                                  style={{
+                                    fontSize: 10,
+                                    background: 'var(--surface-2)',
+                                    padding: '2px 6px',
+                                    borderRadius: 4,
+                                    color: 'var(--text-secondary)',
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  {sz.name}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <div className="product-card-bottom">
+                            <span className="product-price">
+                              {item.size_options && item.size_options.length > 0 && (
+                                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>From </span>
+                              )}
+                              {CURRENCY}{displayPrice.toFixed(2)}
+                            </span>
+                            <button className="add-btn">+</button>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })
+                }
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Right: Cart & Punching Orders */}
+        <div className="pos-right">
+          
+          {/* Always visible Punching Orders Background */}
+          <div className="pos-punching-orders" style={{ overflowY: 'auto' }}>
+            <div className="punching-section dine-in" style={{ flexShrink: 0 }}>
+              <h3><CheckCircle2 size={18}/> Dine-in Orders
+                {holdOrders.filter(o => o.order_type === 'Dine-in').length > 0 && 
+                  <span style={{fontSize: 12, background: 'var(--red)', color: 'white', padding: '2px 8px', borderRadius: 10, marginLeft: 'auto', marginRight: 45}}>{holdOrders.filter(o => o.order_type === 'Dine-in').length} Orders</span>
+                }
+              </h3>
+              <div className="punching-orders-list">
+                {holdOrders.filter(o => o.order_type === 'Dine-in').map(order => (
+                  <div key={order.id} className="punching-card">
+                    <div className="punching-card-header">
+                      <strong>Order #{order.slip_number || order.id}</strong>
+                      <span style={{color: 'var(--red)', fontWeight: 'bold'}}>{CURRENCY}{parseFloat(order.grand_total).toFixed(2)}</span>
+                    </div>
+                    
+                    {order.items && order.items.length > 0 && (
+                      <div className="punching-card-items">
+                        {order.items.map((item, idx) => (
+                          <div key={idx} className="punching-card-item-row">
+                            <span className="punching-card-item-name">{item.qty}x {item.item_name}</span>
+                            <span className="punching-card-item-price">{CURRENCY}{parseFloat(item.qty * item.unit_price).toFixed(2)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    
+                    <div className="punching-card-footer">
+                      <div className="punching-card-meta">
+                        {order.table_number && <span>Table: {order.table_number}</span>}
+                        {order.order_taker && <span>Taker: {order.order_taker}</span>}
+                      </div>
+                      <div style={{display: 'flex', gap: 6}}>
+                        <button className="btn btn-secondary btn-sm" style={{fontSize: 11, padding: '4px 6px', display: 'flex', alignItems: 'center', justifyContent: 'center'}} onClick={() => handleEditOrder(order)} title="Edit Order">
+                          <Edit size={14} />
+                        </button>
+                        <button className="btn btn-secondary btn-sm" style={{fontSize: 11, padding: '4px 8px'}} onClick={() => { setSelectedOrder(order); setShowOrderDetails(true); }}>
+                          Detail View
+                        </button>
+                        <button className="btn btn-success btn-sm" style={{fontSize: 11, padding: '4px 8px'}} onClick={() => { setOrderToComplete(order); setCompletePaymentMethod('Cash'); }}>
+                          Complete
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                {holdOrders.filter(o => o.order_type === 'Dine-in').length === 0 && <p style={{fontSize: 13, color: 'var(--text-muted)'}}>No active Dine-in orders</p>}
+              </div>
+            </div>
+            
+            {/* Takeaway Section - Collapsible */}
+            <div className="punching-section takeaway" style={{ flex: isTakeawayOpen ? 1.5 : 'none', minHeight: isTakeawayOpen ? 0 : 'auto', borderBottom: '2px dashed #ddd', paddingBottom: 10, flexShrink: 0 }}>
+              <h3 onClick={() => setIsTakeawayOpen(!isTakeawayOpen)} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><ShoppingBag size={18}/> Takeaway Orders</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginRight: 45 }}>
+                  {holdOrders.filter(o => o.order_type === 'Takeaway').length > 0 && 
+                    <span style={{fontSize: 12, background: 'var(--red)', color: 'white', padding: '2px 8px', borderRadius: 10}}>{holdOrders.filter(o => o.order_type === 'Takeaway').length} Orders</span>
+                  }
+                  {isTakeawayOpen && <X size={18} />}
+                </div>
+              </h3>
+              {isTakeawayOpen && (
+                <div className="punching-orders-list" style={{ overflowY: 'auto', flex: 1 }}>
+                  {holdOrders.filter(o => o.order_type === 'Takeaway').map(order => (
+                    <div key={order.id} className="punching-card">
+                      <div className="punching-card-header">
+                        <strong>Order #{order.slip_number || order.id}</strong>
+                        <span style={{color: 'var(--red)', fontWeight: 'bold'}}>{CURRENCY}{parseFloat(order.grand_total).toFixed(2)}</span>
+                      </div>
+                      
+                      {order.items && order.items.length > 0 && (
+                        <div className="punching-card-items">
+                          {order.items.map((item, idx) => (
+                            <div key={idx} className="punching-card-item-row">
+                              <span className="punching-card-item-name">{item.qty}x {item.item_name}</span>
+                              <span className="punching-card-item-price">{CURRENCY}{parseFloat(item.qty * item.unit_price).toFixed(2)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="punching-card-footer">
+                        <div className="punching-card-meta">
+                          {order.customer_name && <span>Name: {order.customer_name}</span>}
+                          {order.customer_phone && <span>Phone: {order.customer_phone}</span>}
+                        </div>
+                        <div style={{display: 'flex', gap: 6}}>
+                          <button className="btn btn-secondary btn-sm" style={{fontSize: 11, padding: '4px 6px', display: 'flex', alignItems: 'center', justifyContent: 'center'}} onClick={() => handleEditOrder(order)} title="Edit Order">
+                            <Edit size={14} />
+                          </button>
+                          <button className="btn btn-secondary btn-sm" style={{fontSize: 11, padding: '4px 8px'}} onClick={() => { setSelectedOrder(order); setShowOrderDetails(true); }}>
+                            Detail View
+                          </button>
+                          <button className="btn btn-success btn-sm" style={{fontSize: 11, padding: '4px 8px'}} onClick={() => { setOrderToComplete(order); setCompletePaymentMethod('Cash'); }}>
+                            Complete
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  {holdOrders.filter(o => o.order_type === 'Takeaway').length === 0 && <p style={{fontSize: 13, color: 'var(--text-muted)'}}>No active Takeaway orders</p>}
+                </div>
+              )}
+            </div>
+
+            {/* Delivery Section - Collapsible */}
+            <div className="punching-section delivery" style={{ flex: isDeliveryOpen ? 1.5 : 'none', minHeight: isDeliveryOpen ? 0 : 'auto', paddingBottom: 10, flexShrink: 0 }}>
+              <h3 onClick={() => setIsDeliveryOpen(!isDeliveryOpen)} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><Clock size={18}/> Delivery Orders</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginRight: 45 }}>
+                  {holdOrders.filter(o => o.order_type === 'Delivery').length > 0 && 
+                    <span style={{fontSize: 12, background: 'var(--red)', color: 'white', padding: '2px 8px', borderRadius: 10}}>{holdOrders.filter(o => o.order_type === 'Delivery').length} Orders</span>
+                  }
+                  {isDeliveryOpen && <X size={18} />}
+                </div>
+              </h3>
+              {isDeliveryOpen && (
+                <div className="punching-orders-list" style={{ overflowY: 'auto', flex: 1 }}>
+                {holdOrders.filter(o => o.order_type === 'Delivery').map(order => (
+                  <div key={order.id} className="punching-card">
+                    <div className="punching-card-header">
+                      <strong>Order #{order.slip_number || order.id}</strong>
+                      <span style={{color: 'var(--red)', fontWeight: 'bold'}}>{CURRENCY}{parseFloat(order.grand_total).toFixed(2)}</span>
+                    </div>
+                    
+                    {order.items && order.items.length > 0 && (
+                      <div className="punching-card-items">
+                        {order.items.map((item, idx) => (
+                          <div key={idx} className="punching-card-item-row">
+                            <span className="punching-card-item-name">{item.qty}x {item.item_name}</span>
+                            <span className="punching-card-item-price">{CURRENCY}{parseFloat(item.qty * item.unit_price).toFixed(2)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="punching-card-footer">
+                      <div className="punching-card-meta">
+                        {order.customer_name && <span>Name: {order.customer_name}</span>}
+                      </div>
+                      <div style={{display: 'flex', gap: 6}}>
+                        <button className="btn btn-secondary btn-sm" style={{fontSize: 11, padding: '4px 6px', display: 'flex', alignItems: 'center', justifyContent: 'center'}} onClick={() => handleEditOrder(order)} title="Edit Order">
+                          <Edit size={14} />
+                        </button>
+                        <button className="btn btn-secondary btn-sm" style={{fontSize: 11, padding: '4px 8px'}} onClick={() => { setSelectedOrder(order); setShowOrderDetails(true); }}>
+                          Detail View
+                        </button>
+                        <button className="btn btn-success btn-sm" style={{fontSize: 11, padding: '4px 8px'}} onClick={() => { setOrderToComplete(order); setCompletePaymentMethod('Cash'); }}>
+                          Complete
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                {holdOrders.filter(o => o.order_type === 'Delivery').length === 0 && <p style={{fontSize: 13, color: 'var(--text-muted)'}}>No active Delivery orders</p>}
+              </div>
+              )}
+            </div>
+          </div>
+
+          {/* Cart toggle button */}
+          <button className="cart-toggle-btn" onClick={() => setIsCartOpen(!isCartOpen)}>
+            <ShoppingCart size={22} />
+            {cart.length > 0 && <span className="cart-badge">{cart.reduce((s, c) => s + c.qty, 0)}</span>}
+          </button>
+
+          {/* Cart Sliding Panel */}
+          <div className={`cart-slide-panel ${isCartOpen ? 'open' : 'closed'} ${cart.length === 0 ? 'empty-cart' : ''}`}>
+            <div className="cart-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <ShoppingCart size={20} />
+                {editingOrderId ? <span style={{ color: 'var(--red)' }}>Editing Order #{editingOrderId}</span> : 'Cart'}
+              </h3>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                {editingOrderId && (
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => { clearCart(); setEditingOrderId(null); setIsCartOpen(false); }}
+                    style={{ fontSize: 11, padding: '4px 8px' }}
+                  >
+                    Cancel Edit
+                  </button>
+                )}
+                <span className="cart-count" style={{ marginRight: 45 }}>{cart.reduce((s, c) => s + c.qty, 0)} items</span>
+                <button onClick={() => setIsCartOpen(false)} style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', marginLeft: 8 }}>✕</button>
+              </div>
+            </div>
+
+            {/* Offline/Sync indicators */}
+            <div style={{ padding: '0 20px 8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: isOnline ? 'var(--green)' : 'var(--red)' }}>
+                {isOnline ? <Wifi size={14} /> : <WifiOff size={14} />}
+                <span>{isOnline ? 'Online' : 'Offline'}</span>
+              </div>
+              {pendingCount > 0 && (
+                <div
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--orange)', cursor: 'pointer' }}
+                  onClick={() => isOnline && syncPendingOrders()}
+                >
+                  {syncing ? <RefreshCw size={14} className="spin" /> : <RefreshCw size={14} />}
+                  <span>{pendingCount} Pending Sync</span>
+                </div>
+              )}
+            </div>
+
+            <div className="cart-items">
+              {cart.length === 0
+                ? (
+                  <div className="cart-empty">
+                    <ShoppingCart size={48} className="empty-icon" color="var(--surface-2)" />
+                    <p>No items yet</p>
+                    <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>Click a product to add</p>
+                  </div>
+                )
+                : cart.map(item => (
+                  <div key={item.cartId} className="cart-item">
+                    <div className="cart-item-info">
+                      <h4>{item.name}</h4>
+                      <p>{CURRENCY}{parseFloat(item.price).toFixed(2)} each</p>
+                    </div>
+                    <div className="qty-controls">
+                      <button className="qty-btn" onClick={() => updateQty(item.cartId, -1)}>−</button>
+                      <span className="qty-num">{item.qty}</span>
+                      <button className="qty-btn" onClick={() => updateQty(item.cartId, +1)}>+</button>
+                    </div>
+                    <span className="item-total">{CURRENCY}{(item.price * item.qty).toFixed(2)}</span>
+                    <button className="remove-btn" onClick={() => updateQty(item.cartId, -item.qty)}>✕</button>
+                  </div>
+                ))
+              }
+            </div>
+
+            {cart.length > 0 && (
+              <div style={{ padding: '0 20px', display: 'flex', justifyContent: 'flex-end', marginBottom: '8px' }}>
+                <button onClick={clearCart} style={{ background: '#fee2e2', color: '#ef4444', padding: '6px 16px', borderRadius: '20px', fontSize: '12px', fontWeight: 'bold', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Trash2 size={14} /> Clear Cart
+                </button>
+              </div>
+            )}
+
+            {/* Totals */}
+            <div className="cart-totals">
+              <div className="total-row">
+                <span>Subtotal</span>
+                <span>{CURRENCY}{subtotal.toFixed(2)}</span>
+              </div>
+
+              <div className="grand-total-row">
+                <span>TOTAL</span>
+                <span style={{ color: 'var(--red)' }}>{CURRENCY}{total.toFixed(2)}</span>
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div className="cart-actions" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button
+                  className={`btn ${paymentMethod === 'Hold' ? 'btn-primary' : 'btn-warning'}`}
+                  onClick={() => handlePayClick('Hold')}
+                  style={{ flex: 1, justifyContent: 'center', gap: 6 }}
+                  title="Place Order into Live Orders"
+                >
+                  <ClipboardList size={16} /> Place Order
+                </button>
+                <button
+                  className="btn btn-success btn-lg"
+                  style={{ flex: 2, justifyContent: 'center', gap: 6, margin: 0 }}
+                  onClick={() => handlePayClick(paymentMethod === 'Hold' ? 'Cash' : paymentMethod)}
+                  disabled={cart.length === 0 || processing}
+                  title="Settle Payment & Complete Order"
+                >
+                  <CheckCircle2 size={20} /> Pay & Settle
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Thermal Receipt - hidden, printing is done via printThermalSlip() popup */}
+      <div className="receipt-section" ref={receiptRef} style={{ width: '80mm', padding: '2px 10px 6px 15px' }}>
+        <div style={{ textAlign: 'center', marginBottom: 20 }}>
+          {printSlipSettings?.show_logo !== false && (
+            <img src={logo} alt="Logo" style={{ width: '50%', maxHeight: 80, objectFit: 'contain', marginTop: 0, marginBottom: 2 }} />
+          )}
+          {printSlipSettings?.show_name_top !== false && (
+            <div style={{ fontSize: 16, fontWeight: 900, marginBottom: 2 }}>{printSlipSettings?.restaurant_name || BRAND_NAME}</div>
+          )}
+          {printSlipSettings?.show_opening_time && printSlipSettings?.opening_time && (
+            <p style={{ margin: '2px 0', fontSize: 11 }}>Open: {printSlipSettings.opening_time}</p>
+          )}
+          {printSlipSettings?.show_address_top && printSlipSettings?.restaurant_address && (
+            <p style={{ margin: '2px 0', fontSize: 11 }}>{printSlipSettings.restaurant_address}</p>
+          )}
+          {posSettings?.enableSlipNumber !== false && (
+            <div style={{ margin: '10px 0', fontSize: 18, fontWeight: 900 }}>
+              Order #... | ...
+            </div>
+          )}
+          <p>{now.toLocaleDateString()} {now.toLocaleTimeString()}</p>
+        </div>
+        <div className="receipt-items">
+          {cart.map((item, idx) => (
+            <div key={item.cartId} className="receipt-item">
+              <span>{idx + 1}. {item.name} x{item.qty}</span>
+              <span>{CURRENCY}{parseFloat(item.price * item.qty).toFixed(2)}</span>
+            </div>
+          ))}
+        </div>
+        <div className="receipt-totals">
+          <div className="receipt-item"><span>Subtotal</span><span>{CURRENCY}{parseFloat(subtotal).toFixed(2)}</span></div>
+          <div className="receipt-item receipt-grand"><span>TOTAL</span><span>{CURRENCY}{parseFloat(total).toFixed(2)}</span></div>
+          <div className="receipt-item"><span>Payment</span><span>{paymentMethod}</span></div>
+        </div>
+        <div className="receipt-footer">
+          <p>Thank you for your order!</p>
+          <p>Come back soon 🍕</p>
+          <p>{BRAND_RECEIPT_FOOTER}</p>
+        </div>
+      </div >
+
+      {/* Size Selection Modal */}
+      {
+        sizeModalItem && (
+          <div className="modal-overlay" onClick={e => { if (e.target.classList.contains('modal-overlay')) setSizeModalItem(null) }}>
+            <div className="modal" style={{ maxWidth: 440, padding: 24 }}>
+              <div className="modal-header" style={{ marginBottom: 16 }}>
+                <h3 style={{ fontSize: 18 }}>Select Size</h3>
+                <button className="modal-close" onClick={() => setSizeModalItem(null)}>✕</button>
+              </div>
+
+              <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 24 }}>
+                {sizeModalItem.image_url ? (
+                  <img src={sizeModalItem.image_url} alt={sizeModalItem.name} style={{ width: 64, height: 64, borderRadius: 10, objectFit: 'cover' }} onError={e => { e.target.style.display = 'none' }} />
+                ) : (
+                  <div style={{ width: 64, height: 64, borderRadius: 10, background: 'var(--surface-2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: 11, fontWeight: 600 }}>
+                    No Img
+                  </div>
+                )}
+                <div>
+                  <h4 style={{ fontSize: 16, margin: 0, color: 'var(--text-primary)' }}>{sizeModalItem.name}</h4>
+                  <p style={{ fontSize: 13, color: 'var(--text-muted)', margin: '2px 0 0' }}>Choose your preferred option</p>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 12, marginBottom: 28 }}>
+                {sizeModalItem.sizeOptionsParsed.map(sz => {
+                  const isSelected = sizeModalSelected === sz.name;
+                  return (
+                    <div
+                      key={sz.name}
+                      onClick={() => setSizeModalSelected(sz.name)}
+                      style={{
+                        border: isSelected ? '2px solid var(--red)' : '2px solid var(--surface-2)',
+                        background: isSelected ? 'rgba(227,24,55,0.04)' : 'white',
+                        borderRadius: 10,
+                        padding: '14px 16px',
+                        cursor: 'pointer',
+                        textAlign: 'center',
+                        transition: 'all 0.2s ease',
+                        boxShadow: isSelected ? '0 4px 12px rgba(227,24,55,0.1)' : 'none'
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 6, color: isSelected ? 'var(--red)' : 'var(--text-primary)' }}>{sz.name}</div>
+                      <div style={{ fontSize: 13, color: 'var(--text-secondary)', fontWeight: 500 }}>{CURRENCY}{parseFloat(sz.price).toFixed(2)}</div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {(() => {
+                const activeSize = sizeModalItem.sizeOptionsParsed.find(s => s.name === sizeModalSelected);
+                if (!activeSize) return null;
+
+                return (
+                  <button
+                    className="btn btn-primary"
+                    style={{ width: '100%', padding: '16px', fontSize: 16, justifyContent: 'center', borderRadius: 10 }}
+                    onClick={() => {
+                      addToCart(sizeModalItem, { name: activeSize.name, price: activeSize.price });
+                      setSizeModalItem(null);
+                    }}
+                  >
+                    <span>Add <span style={{ fontWeight: 800 }}>{activeSize.name}</span> to Cart</span>
+                    <span style={{ margin: '0 8px', opacity: 0.5 }}>|</span>
+                    <span>{CURRENCY}{parseFloat(activeSize.price).toFixed(2)}</span>
+                  </button>
+                )
+              })()}
+            </div>
+          </div>
+        )
+      }
+      {/* Confirm Order Modal */}
+      {
+        confirmModal && (
+          <div className="modal-overlay" onClick={e => { if (e.target.classList.contains('modal-overlay')) setConfirmModal(false) }}>
+            <div className="modal" style={{ maxWidth: 750, width: '90%', maxHeight: '95vh', display: 'flex', flexDirection: 'column' }}>
+              <div className="modal-header">
+                <h3>{paymentMethod === 'Hold' ? 'Confirm Place Order' : 'Pay & Settle Order'}</h3>
+                <button className="modal-close" onClick={() => setConfirmModal(false)}>✕</button>
+              </div>
+              <div style={{ display: 'flex', gap: 24, padding: 20, flexWrap: 'wrap', overflowY: 'auto' }}>
+                {/* Left Column: Order Summary */}
+                <div className="confirm-order-left">
+                  <h4 style={{ marginBottom: 16 }}>Receipt Preview</h4>
+                  <div style={{ background: '#f8f9fa', padding: 16, borderRadius: 8, fontFamily: 'Tahoma, Geneva, sans-serif', fontSize: 13 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', marginBottom: 8, borderBottom: '1px solid #ddd', paddingBottom: 4 }}>
+                      <span style={{ flex: 2, transform: 'translateX(-10px)' }}>Item</span>
+                      <span style={{ flex: 1, textAlign: 'center' }}>QTY</span>
+                      <span style={{ flex: 1, textAlign: 'right' }}>Amount</span>
+                    </div>
+                    {cart.map((c, i) => (
+                      <div key={i} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                        <span style={{ flex: 2, paddingRight: 4, wordBreak: 'break-word' }}>{i + 1}. {c.name}</span>
+                        <span style={{ flex: 1, textAlign: 'center' }}>{c.qty}</span>
+                        <span style={{ flex: 1, textAlign: 'right' }}>{(c.price * c.qty).toFixed(2)}</span>
+                      </div>
+                    ))}
+                    <div style={{ borderTop: '1px dashed #ccc', margin: '12px 0' }} />
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>Total Items</span>
+                      <span>{cart.reduce((s, c) => s + c.qty, 0)}</span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>Subtotal</span>
+                      <span>{subtotal.toFixed(2)}</span>
+                    </div>
+                    {parseFloat(customerInfo.discount || 0) > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--red)' }}>
+                        <span>Discount</span>
+                        <span>-{parseFloat(customerInfo.discount).toFixed(2)}</span>
+                      </div>
+                    )}
+                    <div style={{ borderTop: '1px dashed #ccc', margin: '12px 0' }} />
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: 16 }}>
+                      <span>Total</span>
+                      <span>{(total - (parseFloat(customerInfo.discount || 0))).toFixed(2)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Column: Compact Form & Sticky Actions */}
+                <div className="confirm-order-right">
+                  {/* Order Type Radios */}
+                  <div style={{ display: 'flex', gap: 16, background: 'var(--surface-2, #f8f9fa)', padding: '6px 12px', borderRadius: 8 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer', fontSize: 13, fontWeight: 'bold' }}>
+                      <input type="radio" name="confirmOrderType" value="Dine-in" checked={customerInfo.orderType === 'Dine-in'} onChange={e => handleOrderTypeChange(e.target.value)} />
+                      Dine-In
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer', fontSize: 13, fontWeight: 'bold' }}>
+                      <input type="radio" name="confirmOrderType" value="Takeaway" checked={customerInfo.orderType === 'Takeaway'} onChange={e => handleOrderTypeChange(e.target.value)} />
+                      Takeaway
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer', fontSize: 13, fontWeight: 'bold' }}>
+                      <input type="radio" name="confirmOrderType" value="Delivery" checked={customerInfo.orderType === 'Delivery'} onChange={e => handleOrderTypeChange(e.target.value)} />
+                      Delivery
+                    </label>
+                  </div>
+
+                  {/* Compact Form Fields */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {customerInfo.orderType === 'Delivery' ? (
+                      <>
+                        {/* Row 1: Customer Name & Phone */}
+                        <div style={{ display: 'flex', gap: 10 }}>
+                          <div style={{ flex: 1 }}>
+                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Customer Name</label>
+                            <input autoFocus className="form-control" placeholder="Customer Name" value={customerInfo.name} onChange={e => setCustomerInfo({ ...customerInfo, name: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                          </div>
+                          <div style={{ flex: 1 }}>
+                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Phone</label>
+                            <input className="form-control" placeholder="0300-1234567" value={customerInfo.phone} onChange={e => {
+                              let val = e.target.value.replace(/\D/g, '');
+                              if (val.length > 11) val = val.substring(0, 11);
+                              if (val.length > 4) val = val.substring(0, 4) + '-' + val.substring(4);
+                              setCustomerInfo({ ...customerInfo, phone: val });
+                            }} style={{ padding: '6px 10px', fontSize: 13 }} />
+                          </div>
+                        </div>
+                        {/* Row 2: Address & Delivery Boy */}
+                        <div style={{ display: 'flex', gap: 10 }}>
+                          <div style={{ flex: 1 }}>
+                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Address</label>
+                            <input className="form-control" placeholder="123 Main St" value={customerInfo.address} onChange={e => setCustomerInfo({ ...customerInfo, address: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                          </div>
+                          <div style={{ flex: 1 }}>
+                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Delivery Boy Name</label>
+                            <input className="form-control" placeholder="e.g. Ali" value={customerInfo.deliveryBoy} onChange={e => setCustomerInfo({ ...customerInfo, deliveryBoy: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                          </div>
+                        </div>
+                        {/* Row 3: Note/Comment */}
+                        <div>
+                          <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Note/Comment</label>
+                          <input className="form-control" placeholder="e.g. Extra spicy" value={customerInfo.orderNote} onChange={e => setCustomerInfo({ ...customerInfo, orderNote: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                        </div>
+                      </>
+                    ) : customerInfo.orderType === 'Takeaway' ? (
+                      <>
+                        {/* Row 1: Customer Name & Phone */}
+                        <div style={{ display: 'flex', gap: 10 }}>
+                          <div style={{ flex: 1 }}>
+                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Customer Name</label>
+                            <input autoFocus className="form-control" placeholder="Customer Name" value={customerInfo.name} onChange={e => setCustomerInfo({ ...customerInfo, name: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                          </div>
+                          <div style={{ flex: 1 }}>
+                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Phone</label>
+                            <input className="form-control" placeholder="0300-1234567" value={customerInfo.phone} onChange={e => {
+                              let val = e.target.value.replace(/\D/g, '');
+                              if (val.length > 11) val = val.substring(0, 11);
+                              if (val.length > 4) val = val.substring(0, 4) + '-' + val.substring(4);
+                              setCustomerInfo({ ...customerInfo, phone: val });
+                            }} style={{ padding: '6px 10px', fontSize: 13 }} />
+                          </div>
+                        </div>
+                        {/* Row 2: Note/Comment */}
+                        <div>
+                          <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Note/Comment</label>
+                          <input className="form-control" placeholder="e.g. Extra spicy" value={customerInfo.orderNote} onChange={e => setCustomerInfo({ ...customerInfo, orderNote: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        {/* Dine-in Row 1: Customer Name & Table Number */}
+                        <div style={{ display: 'flex', gap: 10 }}>
+                          <div style={{ flex: 1 }}>
+                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Customer Name</label>
+                            <input autoFocus className="form-control" placeholder="Customer Name" value={customerInfo.name} onChange={e => setCustomerInfo({ ...customerInfo, name: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                          </div>
+                          <div style={{ flex: 1 }}>
+                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Table Number</label>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <input className="form-control" placeholder="e.g. Table 1" value={customerInfo.tableNumber} onChange={e => setCustomerInfo({ ...customerInfo, tableNumber: e.target.value })} style={{ padding: '6px 10px', fontSize: 13, flex: 1 }} />
+                              {tables && tables.length > 0 && (
+                                <select
+                                  className="form-control"
+                                  style={{ padding: '6px 6px', fontSize: 12, maxWidth: 110 }}
+                                  value={customerInfo.tableNumber}
+                                  onChange={e => setCustomerInfo({ ...customerInfo, tableNumber: e.target.value })}
+                                >
+                                  <option value="">Select</option>
+                                  {tables.map(t => (
+                                    <option key={t.id} value={t.name}>{t.name}</option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        {/* Dine-in Row 2: Note/Comment */}
+                        <div>
+                          <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Note/Comment</label>
+                          <input className="form-control" placeholder="e.g. Extra spicy" value={customerInfo.orderNote} onChange={e => setCustomerInfo({ ...customerInfo, orderNote: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                        </div>
+                      </>
+                    )}
+
+                    {/* LAST ROW FOR ALL ORDER TYPES: Discount & Order Taker */}
+                    {(() => {
+                      const userRole = user?.role?.toLowerCase();
+                      const isAdminOrDev = userRole === 'admin' || userRole === 'developer';
+                      const isDiscountEditable = isAdminOrDev || posSettings?.allowDiscountEdit !== false;
+
+                      return (
+                        <div style={{ display: 'flex', gap: 10 }}>
+                          <div style={{ flex: 1 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+                              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                                Discount {discountMode === 'percent' ? '(%)' : `(${CURRENCY})`}
+                              </label>
+                              <div style={{ display: 'flex', gap: 2 }}>
+                                <button
+                                  type="button"
+                                  disabled={!isDiscountEditable}
+                                  className={`btn btn-xs ${discountMode === 'percent' ? 'btn-primary' : 'btn-secondary'}`}
+                                  style={{ padding: '0 5px', fontSize: 10, borderRadius: '4px 0 0 4px', cursor: !isDiscountEditable ? 'not-allowed' : 'pointer', opacity: !isDiscountEditable ? 0.6 : 1 }}
+                                  onClick={() => {
+                                    if (isDiscountEditable) {
+                                      setDiscountMode('percent')
+                                      handleDiscountChange(discountVal, 'percent')
+                                    }
+                                  }}
+                                >
+                                  %
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!isDiscountEditable}
+                                  className={`btn btn-xs ${discountMode === 'amount' ? 'btn-primary' : 'btn-secondary'}`}
+                                  style={{ padding: '0 5px', fontSize: 10, borderRadius: '0 4px 4px 0', cursor: !isDiscountEditable ? 'not-allowed' : 'pointer', opacity: !isDiscountEditable ? 0.6 : 1 }}
+                                  onClick={() => {
+                                    if (isDiscountEditable) {
+                                      setDiscountMode('amount')
+                                      handleDiscountChange(discountVal, 'amount')
+                                    }
+                                  }}
+                                >
+                                  {CURRENCY}
+                                </button>
+                              </div>
+                            </div>
+                            <input 
+                              className="form-control" 
+                              type="number" 
+                              step="any" 
+                              disabled={!isDiscountEditable}
+                              readOnly={!isDiscountEditable}
+                              placeholder={discountMode === 'percent' ? 'e.g. 10' : '0.00'} 
+                              value={discountVal} 
+                              onChange={e => isDiscountEditable && handleDiscountChange(e.target.value, discountMode)} 
+                              style={{ 
+                                padding: '6px 10px', 
+                                fontSize: 13,
+                                backgroundColor: !isDiscountEditable ? '#f1f3f5' : 'inherit',
+                                cursor: !isDiscountEditable ? 'not-allowed' : 'text'
+                              }}
+                              title={!isDiscountEditable ? "Discount field is locked by Admin" : ""}
+                            />
+                          </div>
+
+                          <div style={{ flex: 1 }}>
+                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Order Taker</label>
+                            <input className="form-control" placeholder="Operator Name" value={customerInfo.orderTaker} onChange={e => setCustomerInfo({ ...customerInfo, orderTaker: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
+                          </div>
+                        </div>
+                      )
+                    })()}
+                  </div>
+
+                  {/* Sticky Footer: Payment Method & Place & Print Action */}
+                  <div style={{ marginTop: 'auto', paddingTop: 10, borderTop: '1px solid var(--surface-2)', background: 'white', position: 'sticky', bottom: 0, zIndex: 10 }}>
+                    {paymentMethod === 'Hold' && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                        <label style={{ fontSize: 12, fontWeight: 'bold', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>Hold Type:</label>
+                        <div style={{ display: 'flex', gap: 6, flex: 1, overflowX: 'auto', paddingBottom: 2 }}>
+                          <button className={`btn btn-sm ${holdPaymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} onClick={() => setHoldPaymentMethod('Cash')}>
+                            <Banknote size={14} /> Cash
+                          </button>
+                          <button className={`btn btn-sm ${holdPaymentMethod === 'Online' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} onClick={() => setHoldPaymentMethod('Online')}>
+                            <CreditCard size={14} /> Online
+                          </button>
+                          <button className={`btn btn-sm ${holdPaymentMethod === 'Pending' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} onClick={() => setHoldPaymentMethod('Pending')}>
+                            <Clock size={14} /> Pending
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    
+                    {paymentMethod !== 'Hold' && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                        <label style={{ fontSize: 12, fontWeight: 'bold', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>Payment Method:</label>
+                        <div style={{ display: 'flex', gap: 6, flex: 1 }}>
+                          <button className={`btn btn-sm ${paymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: 1, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} onClick={() => setPaymentMethod('Cash')}>
+                            <Banknote size={14} /> Cash
+                          </button>
+                          <button className={`btn btn-sm ${paymentMethod === 'Online' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: 1, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} onClick={() => setPaymentMethod('Online')}>
+                            <CreditCard size={14} /> Online
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {(paymentMethod !== 'Hold' || (paymentMethod === 'Hold' && (holdPaymentMethod === 'Cash' || holdPaymentMethod === 'Online'))) && (
+                      <>
+                        {/* Cash Received & Change Calculator */}
+                        <div style={{ marginBottom: 8, background: 'var(--surface-2, #f8f9fa)', padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border-color, #e0e0e0)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+                            <label style={{ fontSize: 12, fontWeight: 'bold', color: 'var(--text-secondary)' }}>
+                              Cash Received ({CURRENCY})
+                            </label>
+                            {parseFloat(receivedAmount || 0) > 0 && (
+                              <span style={{ fontSize: 11, fontWeight: 'bold', color: (parseFloat(receivedAmount) - (total - (parseFloat(customerInfo.discount) || 0))) >= 0 ? '#137333' : '#c5221f' }}>
+                                {(parseFloat(receivedAmount) - (total - (parseFloat(customerInfo.discount) || 0))) >= 0 
+                                  ? `Change: ${CURRENCY}${(parseFloat(receivedAmount) - (total - (parseFloat(customerInfo.discount) || 0))).toFixed(2)}` 
+                                  : `Due: ${CURRENCY}${Math.abs(parseFloat(receivedAmount) - (total - (parseFloat(customerInfo.discount) || 0))).toFixed(2)}`
+                                }
+                              </span>
+                            )}
+                          </div>
+                          <input 
+                            className="form-control" 
+                            type="number" 
+                            step="any" 
+                            placeholder={`e.g. ${Math.ceil(total - (parseFloat(customerInfo.discount) || 0))}`} 
+                            value={receivedAmount} 
+                            onChange={e => setReceivedAmount(e.target.value)} 
+                            style={{ padding: '4px 8px', fontSize: 13 }}
+                          />
+                          <div style={{ display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
+                            <button 
+                              type="button" 
+                              className="btn btn-xs btn-secondary" 
+                              style={{ padding: '1px 6px', fontSize: 10 }}
+                              onClick={() => setReceivedAmount((total - (parseFloat(customerInfo.discount) || 0)).toFixed(0))}
+                            >
+                              Exact ({CURRENCY}{(total - (parseFloat(customerInfo.discount) || 0)).toFixed(0)})
+                            </button>
+                            {[500, 1000, 2000, 5000].map(val => (
+                              val >= (total - (parseFloat(customerInfo.discount) || 0)) && (
+                                <button 
+                                  key={val} 
+                                  type="button" 
+                                  className="btn btn-xs btn-secondary" 
+                                  style={{ padding: '1px 6px', fontSize: 10 }}
+                                  onClick={() => setReceivedAmount(val.toString())}
+                                >
+                                  {CURRENCY}{val}
+                                </button>
+                              )
+                            ))}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                    <div style={{ display: 'flex', gap: 10 }}>
+                      <button 
+                        type="button" 
+                        className="btn btn-secondary" 
+                        style={{ flex: 1, fontSize: 14, padding: '10px 12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }} 
+                        onClick={() => submitOrder(paymentMethod, false)} 
+                        disabled={processing}
+                      >
+                        {activeAction === 'place' ? 'Processing...' : (paymentMethod === 'Hold' ? <><ClipboardList size={16} /> Place Order</> : <><CheckCircle2 size={16} /> Pay & Settle</>)}
+                      </button>
+                      <button 
+                        type="button" 
+                        className="btn btn-primary" 
+                        style={{ flex: 1.2, fontSize: 14, padding: '10px 12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }} 
+                        onClick={() => submitOrder(paymentMethod, true)} 
+                        disabled={processing}
+                      >
+                        {activeAction === 'place_print' ? 'Placing & Printing...' : <><Printer size={16} /> Place & Print</>}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )
+      }
+      {
+        showManageCategories && (
+          <ManageCategoriesModal
+            categories={categories}
+            setCategories={setCategories}
+            onClose={() => setShowManageCategories(false)}
+            onCategoryChange={() => {
+              // Re-fetch items if categories were deleted/edited (as category names might have changed on items)
+              const params = {}
+              if (activeCategory !== 'All') params.category = activeCategory
+              if (search) params.search = search
+              axios.get('/api/items', { params }).then(r => setItems(r.data))
+            }}
+          />
+        )
+      }
+      {
+        showAddCategory && (
+          <AddCategoryModal
+            categories={categories}
+            setCategories={setCategories}
+            onClose={() => setShowAddCategory(false)}
+            onCategoryAdded={(cat) => setActiveCategory(cat.name)}
+          />
+        )
+      }
+      {
+        showOrderDetails && selectedOrder && (
+          <OrderDetailModal
+            order={selectedOrder}
+            onClose={() => {
+              setShowOrderDetails(false)
+              setSelectedOrder(null)
+            }}
+            onEdit={() => {
+              setShowOrderDetails(false)
+              handleEditOrder(selectedOrder)
+              setSelectedOrder(null)
+            }}
+          />
+        )
+      }
+      {
+        orderToComplete && (
+          <div className="modal-overlay" onClick={e => { if (e.target.classList.contains('modal-overlay')) { setOrderToComplete(null); setCompleteReceivedAmount(''); } }}>
+            <div className="modal" style={{ maxWidth: 420, padding: 20 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                <h3 style={{ margin: 0, fontSize: 18 }}>Complete Order #{orderToComplete.slip_number || orderToComplete.id}</h3>
+                <button onClick={() => { setOrderToComplete(null); setCompleteReceivedAmount(''); }} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#666' }}><X size={20} /></button>
+              </div>
+
+              <div style={{ background: 'var(--surface-2, #f8f9fa)', padding: 12, borderRadius: 8, marginBottom: 16, border: '1px solid var(--border-color, #e0e0e0)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, marginBottom: 4 }}>
+                  <span>Order Total:</span>
+                  <strong style={{ fontSize: 16, color: 'var(--red)' }}>{CURRENCY}{parseFloat(orderToComplete.grand_total).toFixed(2)}</strong>
+                </div>
+                {orderToComplete.customer_name && <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Customer: {orderToComplete.customer_name}</div>}
+              </div>
+              
+              <label style={{ display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 'bold', color: 'var(--text-secondary)' }}>Payment Method:</label>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+                <button className={`btn ${completePaymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: 1, display: 'flex', gap: 6, justifyContent: 'center' }} onClick={() => setCompletePaymentMethod('Cash')}>
+                  <Banknote size={16} /> Cash
+                </button>
+                <button className={`btn ${completePaymentMethod === 'Online' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: 1, display: 'flex', gap: 6, justifyContent: 'center' }} onClick={() => setCompletePaymentMethod('Online')}>
+                  <CreditCard size={16} /> Online
+                </button>
+                <button className={`btn ${completePaymentMethod === 'Pending' ? 'btn-primary' : 'btn-secondary'}`} style={{ flex: 1, display: 'flex', gap: 6, justifyContent: 'center' }} onClick={() => setCompletePaymentMethod('Pending')}>
+                  <Clock size={16} /> Pending
+                </button>
+              </div>
+
+              {completePaymentMethod !== 'Pending' && (
+                <div style={{ marginBottom: 16, background: '#f0f4f9', padding: 12, borderRadius: 8, border: '1px solid #d0e0f0' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <label style={{ fontSize: 13, fontWeight: 'bold' }}>Cash Received ({CURRENCY}):</label>
+                    {parseFloat(completeReceivedAmount || 0) > 0 && (
+                      <span style={{ fontSize: 12, fontWeight: 'bold', color: (parseFloat(completeReceivedAmount) - parseFloat(orderToComplete.grand_total)) >= 0 ? '#137333' : '#c5221f' }}>
+                        {(parseFloat(completeReceivedAmount) - parseFloat(orderToComplete.grand_total)) >= 0
+                          ? `Change: ${CURRENCY}${(parseFloat(completeReceivedAmount) - parseFloat(orderToComplete.grand_total)).toFixed(2)}`
+                          : `Due: ${CURRENCY}${Math.abs(parseFloat(completeReceivedAmount) - parseFloat(orderToComplete.grand_total)).toFixed(2)}`
+                        }
+                      </span>
+                    )}
+                  </div>
+                  <input 
+                    className="form-control" 
+                    type="number" 
+                    step="any" 
+                    placeholder={`e.g. ${Math.ceil(parseFloat(orderToComplete.grand_total))}`} 
+                    value={completeReceivedAmount} 
+                    onChange={e => setCompleteReceivedAmount(e.target.value)} 
+                  />
+                  <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                    <button 
+                      type="button" 
+                      className="btn btn-xs btn-secondary" 
+                      style={{ padding: '2px 8px', fontSize: 11 }}
+                      onClick={() => setCompleteReceivedAmount(parseFloat(orderToComplete.grand_total).toFixed(0))}
+                    >
+                      Exact ({CURRENCY}{parseFloat(orderToComplete.grand_total).toFixed(0)})
+                    </button>
+                    {[500, 1000, 2000, 5000].map(val => (
+                      val >= parseFloat(orderToComplete.grand_total) && (
+                        <button 
+                          key={val} 
+                          type="button" 
+                          className="btn btn-xs btn-secondary" 
+                          style={{ padding: '2px 8px', fontSize: 11 }}
+                          onClick={() => setCompleteReceivedAmount(val.toString())}
+                        >
+                          {CURRENCY}{val}
+                        </button>
+                      )
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button className="btn btn-success" style={{ flex: 1, display: 'flex', gap: 6, justifyContent: 'center', alignItems: 'center', fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} onClick={() => handleCompleteOrder(false)} disabled={processing}>
+                  {activeAction === 'complete' ? 'Completing...' : <><CheckCircle2 size={16} style={{ flexShrink: 0 }} /> <span>Complete</span></>}
+                </button>
+                <button className="btn btn-primary" style={{ flex: 1, display: 'flex', gap: 6, justifyContent: 'center', alignItems: 'center', fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} onClick={() => handleCompleteOrder(true)} disabled={processing}>
+                  {activeAction === 'complete_print' ? 'Completing & Printing...' : <><Printer size={16} style={{ flexShrink: 0 }} /> <span>Complete & Print</span></>}
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+      }
+
+      {/* Table Management Modal (Accessible via Three-Dot Menu only) */}
+      {showTableManageModal && (
+        <div className="modal-overlay" onClick={e => { if (e.target.classList.contains('modal-overlay')) setShowTableManageModal(false) }}>
+          <div className="modal table-manage-modal">
+            <div className="modal-header" style={{ marginBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Utensils size={18} style={{ color: 'var(--primary, #9A2127)' }} />
+                <h3 style={{ fontSize: 17, margin: 0 }}>Table Management ({manageList.length} Tables)</h3>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ fontSize: 12, padding: '4px 10px' }}
+                  onClick={() => setShowNewTableForm(!showNewTableForm)}
+                >
+                  <Plus size={14} /> Add Table
+                </button>
+                <button className="modal-close" onClick={() => setShowTableManageModal(false)}>✕</button>
+              </div>
+            </div>
+
+            {/* Table Selection Enabled/Disabled Setting */}
+            <div style={{ background: 'var(--surface-2)', padding: '10px 14px', borderRadius: 8, marginBottom: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 13 }}>Enable Dine-In Table Selection</div>
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                  {tableSelectionEnabled ? 'Tables appear first when Dine-In is chosen.' : 'Dine-In opens Menu Items directly.'}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                style={{ width: 18, height: 18, cursor: 'pointer', accentColor: 'var(--primary, #9A2127)' }}
+                checked={tableSelectionEnabled}
+                onChange={e => saveTableSettings(e.target.checked)}
+              />
+            </div>
+
+            {/* Add New Table Form if expanded */}
+            {showNewTableForm && (
+              <form onSubmit={handleAddNewTableToManage} style={{ background: 'var(--surface-2)', padding: 12, borderRadius: 8, marginBottom: 12, border: '1px solid var(--primary)' }}>
+                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8, color: 'var(--primary)' }}>Add New Table</div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input
+                    autoFocus
+                    required
+                    className="form-control"
+                    placeholder="Table Name (e.g. Table 16)"
+                    value={newTableForm.name}
+                    onChange={e => setNewTableForm({ ...newTableForm, name: e.target.value })}
+                    style={{ flex: 2, minWidth: 130, padding: '4px 8px', fontSize: 12 }}
+                  />
+                  <input
+                    type="number"
+                    min="1"
+                    max="100"
+                    className="form-control"
+                    placeholder="Seats (e.g. 4)"
+                    value={newTableForm.capacity}
+                    onChange={e => setNewTableForm({ ...newTableForm, capacity: e.target.value })}
+                    style={{ flex: 1, minWidth: 70, padding: '4px 8px', fontSize: 12 }}
+                  />
+                  <button type="submit" className="btn btn-primary btn-sm" style={{ padding: '4px 12px', fontSize: 12 }}>
+                    Save
+                  </button>
+                  <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => setShowNewTableForm(false)}>
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '0 0 10px 0' }}>
+              Drag & drop or use arrows to rearrange table sequence. Edit or delete tables directly below:
+            </p>
+
+            {/* Tables List */}
+            <div className="manage-table-list">
+              {manageList.map((tbl, index) => {
+                const activeOrder = holdOrders.find(o => o.order_type === 'Dine-in' && o.table_number === tbl.name);
+                const isOccupied = !!activeOrder;
+                const isEditingThis = editingTableId === tbl.id;
+
+                return (
+                  <div
+                    key={tbl.id}
+                    draggable={!isEditingThis}
+                    onDragStart={() => setDraggedManageIdx(index)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={() => {
+                      if (draggedManageIdx !== null && draggedManageIdx !== index) {
+                        handleMoveManageItem(draggedManageIdx, index);
+                        setDraggedManageIdx(null);
+                      }
+                    }}
+                    className={`manage-table-row ${draggedManageIdx === index ? 'dragging' : ''}`}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
+                      <GripVertical size={16} style={{ color: 'var(--text-muted)', cursor: 'grab', flexShrink: 0 }} />
+                      <span style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-secondary)', width: 20, flexShrink: 0 }}>#{index + 1}</span>
+
+                      {isEditingThis ? (
+                        <div style={{ display: 'flex', gap: 6, flex: 1, alignItems: 'center' }}>
+                          <input
+                            autoFocus
+                            className="form-control"
+                            value={editTableForm.name}
+                            onChange={e => setEditTableForm({ ...editTableForm, name: e.target.value })}
+                            style={{ flex: 2, padding: '2px 6px', fontSize: 12 }}
+                          />
+                          <input
+                            type="number"
+                            min="1"
+                            max="100"
+                            className="form-control"
+                            value={editTableForm.capacity}
+                            onChange={e => setEditTableForm({ ...editTableForm, capacity: e.target.value })}
+                            style={{ width: 60, padding: '2px 6px', fontSize: 12 }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-xs"
+                            onClick={() => handleSaveManageInline(tbl.id)}
+                            style={{ padding: '2px 6px', fontSize: 11 }}
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs"
+                            onClick={() => setEditingTableId(null)}
+                            style={{ padding: '2px 6px', fontSize: 11 }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
+                          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>{tbl.name}</span>
+                          <span style={{ fontSize: 11, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>({tbl.capacity || 4} Seats)</span>
+                          <span className={`manage-status-badge ${isOccupied ? 'booked' : 'available'}`}>
+                            {isOccupied ? `Booked (#${activeOrder.slip_number || activeOrder.id})` : 'Available'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {!isEditingThis && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs"
+                          disabled={index === 0}
+                          onClick={() => handleMoveManageItem(index, index - 1)}
+                          title="Move Up"
+                          style={{ padding: '3px 5px' }}
+                        >
+                          <ChevronUp size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs"
+                          disabled={index === manageList.length - 1}
+                          onClick={() => handleMoveManageItem(index, index + 1)}
+                          title="Move Down"
+                          style={{ padding: '3px 5px' }}
+                        >
+                          <ChevronDown size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs"
+                          onClick={() => {
+                            setEditingTableId(tbl.id);
+                            setEditTableForm({ name: tbl.name, capacity: tbl.capacity || 4, floor: tbl.floor || 'Main Hall' });
+                          }}
+                          title="Edit Table"
+                          style={{ padding: '3px 5px' }}
+                        >
+                          <Edit size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-xs"
+                          onClick={() => handleDeleteManageItem(tbl.id, tbl.name)}
+                          title="Delete Table"
+                          style={{ padding: '3px 5px', color: '#ef4444' }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, marginTop: 16, justifyContent: 'flex-end', borderTop: '1px solid var(--surface-2)', paddingTop: 12 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setShowTableManageModal(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleSaveAllTableManager}
+              >
+                Save Arrangement & Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}

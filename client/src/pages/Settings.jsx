@@ -1,0 +1,1468 @@
+import { useState, useEffect } from 'react'
+import { useAuth } from '../contexts/AuthContext'
+import { 
+  User, 
+  Users, 
+  Lock, 
+  Mail, 
+  UserPlus, 
+  Pencil, 
+  Trash2, 
+  CheckCircle2, 
+  AlertCircle,
+  Shield,
+  ShieldCheck,
+  Eye,
+  EyeOff,
+  Percent,
+  Hash,
+  Utensils,
+  Printer,
+  FileText
+} from 'lucide-react'
+import toast from 'react-hot-toast'
+import axios from 'axios'
+import { CURRENCY } from '../config'
+import PrintSlipSettings from './PrintSlipSettings'
+import PrinterSettingsCard from '../components/PrinterSettingsCard'
+
+const API = import.meta.env.VITE_API_URL || 'http://localhost:5000'
+
+export default function Settings() {
+  const { user, updateUser, getToken } = useAuth()
+  const [activeTab, setActiveTab] = useState('account')
+  const [loading, setLoading] = useState(false)
+  
+  // My Account State
+  const [profileForm, setProfileForm] = useState({
+    username: user?.username || '',
+    email: user?.email || '',
+    password: '',
+    confirmPassword: ''
+  })
+  const [showPass, setShowPass] = useState(false)
+
+  // User Management State
+  const [users, setUsers] = useState([])
+  const [isAddingUser, setIsAddingUser] = useState(false)
+  const [editingUser, setEditingUser] = useState(null)
+  const [userForm, setUserForm] = useState({
+    username: '',
+    email: '',
+    password: '',
+    role: 'Operator'
+  })
+
+  // POS & Discount Settings State
+  const [posSettings, setPosSettings] = useState(() => {
+    try {
+      const saved = localStorage.getItem('pos_discount_settings')
+      return saved ? JSON.parse(saved) : { 
+        enableAutoDiscount: false, 
+        defaultDiscountPercent: 0, 
+        defaultType: 'percent',
+        allowDiscountEdit: true,
+        enableSlipNumber: true,
+        nextSlipNumber: ''
+      }
+    } catch {
+      return { 
+        enableAutoDiscount: false, 
+        defaultDiscountPercent: 0, 
+        defaultType: 'percent',
+        allowDiscountEdit: true,
+        enableSlipNumber: true,
+        nextSlipNumber: ''
+      }
+    }
+  })
+
+  // Fetch POS Discount settings from backend API (system-wide)
+  const [systemLocked, setSystemLocked] = useState(false)
+  const [singleItemClickBehavior, setSingleItemClickBehavior] = useState('direct')
+  const [duplicateProtection, setDuplicateProtection] = useState(true)
+
+  useEffect(() => {
+    if (user?.role?.toLowerCase() === 'developer') {
+      axios.get(`${API}/api/settings/system_locked`, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      .then(res => setSystemLocked(res.data?.value?.value || false))
+      .catch(err => console.error(err))
+
+      axios.get(`${API}/api/settings/single_item_click_behavior`, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      .then(res => {
+        if (res.data?.value) setSingleItemClickBehavior(res.data.value)
+      })
+      .catch(err => console.error(err))
+
+      axios.get(`${API}/api/settings/duplicate_item_protection`, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      .then(res => {
+        if (typeof res.data?.value === 'boolean') setDuplicateProtection(res.data.value)
+      })
+      .catch(err => console.error(err))
+    }
+  }, [user?.role])
+
+  const handleSingleItemClickBehaviorChange = async (behavior) => {
+    try {
+      await axios.post(`${API}/api/settings/single_item_click_behavior`, { behavior }, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      setSingleItemClickBehavior(behavior)
+      toast.success(behavior === 'direct' ? 'Single items will add directly to cart' : 'Confirmation modal will be asked before adding')
+    } catch (err) {
+      toast.error('Failed to update Single Item Click Behavior')
+    }
+  }
+
+  const toggleDuplicateProtection = async () => {
+    try {
+      const nextVal = !duplicateProtection
+      await axios.post(`${API}/api/settings/duplicate_item_protection`, { enabled: nextVal }, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      setDuplicateProtection(nextVal)
+      toast.success(nextVal ? 'Duplicate Menu Item Protection enabled' : 'Duplicate Menu Item Protection disabled')
+    } catch (err) {
+      toast.error('Failed to update Duplicate Protection setting')
+    }
+  }
+
+  const toggleSystemLock = async () => {
+    try {
+      const newValue = !systemLocked
+      await axios.post(`${API}/api/settings/system_locked`, { value: newValue }, {
+        headers: {
+          Authorization: `Bearer ${getToken()}`,
+          'Content-Type': 'application/json'
+        }
+      })
+      setSystemLocked(newValue)
+      toast.success(newValue ? 'System Locked for all clients!' : 'System Unlocked')
+    } catch (err) {
+      toast.error('Failed to update system lock')
+    }
+  }
+
+  useEffect(() => {
+    const fetchPosSettings = async () => {
+      try {
+        const res = await axios.get(`${API}/api/settings/pos_discount`)
+        if (res.data?.value) {
+          const merged = {
+            enableSlipNumber: true,
+            nextSlipNumber: '',
+            ...res.data.value
+          }
+          setPosSettings(merged)
+          localStorage.setItem('pos_discount_settings', JSON.stringify(merged))
+        }
+      } catch (err) {
+        console.error('Error fetching POS settings from server:', err)
+      }
+    }
+    fetchPosSettings()
+  }, [])
+
+  const handleSavePosSettings = async (e) => {
+    if (e) e.preventDefault()
+    try {
+      await axios.post(`${API}/api/settings/pos_discount`, posSettings, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      localStorage.setItem('pos_discount_settings', JSON.stringify(posSettings))
+      toast.success('POS Setting saved successfully!')
+    } catch (err) {
+      console.error('Error saving POS settings:', err)
+      localStorage.setItem('pos_discount_settings', JSON.stringify(posSettings))
+      toast.success('POS Setting saved locally!')
+    }
+  }
+
+  const handleToggleSlipNumber = async () => {
+    const newEnabled = posSettings.enableSlipNumber === false ? true : false
+    const updated = { ...posSettings, enableSlipNumber: newEnabled }
+    setPosSettings(updated)
+    localStorage.setItem('pos_discount_settings', JSON.stringify(updated))
+    try {
+      await axios.post(`${API}/api/settings/pos_discount`, updated, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      toast.success(newEnabled ? 'Slip number enabled' : 'Slip number disabled (hidden on print slips)')
+    } catch (err) {
+      console.error('Error auto-saving slip toggle:', err)
+    }
+  }
+
+  // Dine-In Table Selection Setting
+  const [tableSelectionEnabled, setTableSelectionEnabled] = useState(() => {
+    try {
+      const saved = localStorage.getItem('table_selection_settings');
+      return saved ? JSON.parse(saved).enabled !== false : true;
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    axios.get(`${API}/api/settings/table_selection_settings`)
+      .then(res => {
+        if (res.data?.value && typeof res.data.value.enabled === 'boolean') {
+          setTableSelectionEnabled(res.data.value.enabled);
+          localStorage.setItem('table_selection_settings', JSON.stringify(res.data.value));
+        }
+      })
+      .catch(console.error);
+  }, []);
+
+  const handleToggleTableSelection = async () => {
+    const newEnabled = !tableSelectionEnabled;
+    setTableSelectionEnabled(newEnabled);
+    localStorage.setItem('table_selection_settings', JSON.stringify({ enabled: newEnabled }));
+    try {
+      await axios.post(`${API}/api/settings/table_selection_settings`, { enabled: newEnabled }, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      });
+      toast.success(newEnabled ? 'Table selection interface enabled' : 'Table selection interface disabled');
+    } catch (err) {
+      console.error('Error saving table selection setting:', err);
+    }
+  };
+
+  // Sidebar Hover Behavior Setting
+  const [sidebarHoverBehavior, setSidebarHoverBehavior] = useState(() => {
+    try {
+      const saved = localStorage.getItem('sidebar_hover_behavior');
+      return saved ? JSON.parse(saved) === true : false;
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    axios.get(`${API}/api/settings/sidebar_hover_behavior`)
+      .then(res => {
+        if (res.data?.value && typeof res.data.value.enabled === 'boolean') {
+          setSidebarHoverBehavior(res.data.value.enabled);
+          localStorage.setItem('sidebar_hover_behavior', JSON.stringify(res.data.value.enabled));
+          window.dispatchEvent(new Event('sidebar_settings_updated'));
+        }
+      })
+      .catch(console.error);
+  }, []);
+
+  const handleToggleSidebarHover = async () => {
+    const newEnabled = !sidebarHoverBehavior;
+    setSidebarHoverBehavior(newEnabled);
+    localStorage.setItem('sidebar_hover_behavior', JSON.stringify(newEnabled));
+    window.dispatchEvent(new Event('sidebar_settings_updated'));
+    try {
+      await axios.post(`${API}/api/settings/sidebar_hover_behavior`, { enabled: newEnabled }, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      });
+      toast.success(newEnabled ? 'Sidebar hover expansion enabled' : 'Sidebar hover expansion disabled');
+    } catch (err) {
+      toast.success(newEnabled ? 'Sidebar hover enabled (local)' : 'Sidebar hover disabled (local)');
+    }
+  };
+
+  useEffect(() => {
+    // Refresh context user data to ensure we have the role
+    const refreshProfile = async () => {
+      try {
+        const res = await axios.get(`${API}/api/auth/profile`, {
+          headers: { Authorization: `Bearer ${getToken()}` }
+        })
+        console.log('Profile Refreshed:', res.data);
+        if (res.data) {
+          updateUser(res.data)
+          setProfileForm(prev => ({
+            ...prev,
+            username: res.data.username,
+            email: res.data.email
+          }))
+        }
+      } catch (err) {
+        console.error('Failed to refresh profile', err)
+      }
+    }
+    refreshProfile()
+  }, [])
+
+  useEffect(() => {
+    const role = user?.role?.toLowerCase()
+    const isAdminRole = role === 'admin' || role === 'developer'
+    if (activeTab === 'users' && isAdminRole) {
+      fetchUsers()
+    }
+  }, [activeTab, user?.role])
+
+  const fetchUsers = async () => {
+    try {
+      const res = await axios.get(`${API}/api/auth/users`, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      setUsers(res.data)
+    } catch {
+      toast.error('Failed to fetch users')
+    }
+  }
+
+  const handleUpdateProfile = async (e) => {
+    e.preventDefault()
+    if (profileForm.password && profileForm.password !== profileForm.confirmPassword) {
+      return toast.error('Passwords do not match')
+    }
+    
+    setLoading(true)
+    try {
+      const res = await axios.put(`${API}/api/auth/profile`, profileForm, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      updateUser(res.data.user)
+      toast.success('Profile updated successfully')
+      setProfileForm(prev => ({ ...prev, password: '', confirmPassword: '' }))
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Update failed')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleCreateUser = async (e) => {
+    e.preventDefault()
+    setLoading(true)
+    try {
+      await axios.post(`${API}/api/auth/users`, userForm, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      toast.success('User created successfully')
+      setIsAddingUser(false)
+      setUserForm({ username: '', email: '', password: '', role: 'Operator' })
+      fetchUsers()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Creation failed')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleUpdateUser = async (e) => {
+    e.preventDefault()
+    setLoading(true)
+    try {
+      await axios.put(`${API}/api/auth/users/${editingUser.id}`, userForm, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      toast.success('User updated successfully')
+      setEditingUser(null)
+      setUserForm({ username: '', email: '', password: '', role: 'Operator' })
+      fetchUsers()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Update failed')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleDeleteUser = async (userId) => {
+    if (!window.confirm('Are you sure you want to delete this user?')) return
+    try {
+      await axios.delete(`${API}/api/auth/users/${userId}`, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      toast.success('User deleted')
+      fetchUsers()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Deletion failed')
+    }
+  }
+
+  const openEdit = (u) => {
+    setEditingUser(u)
+    setUserForm({
+      username: u.username,
+      email: u.email,
+      password: '',
+      role: u.role
+    })
+    setIsAddingUser(true)
+  }
+
+  const togglePass = (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setShowPass(!showPass)
+  }
+
+  const role = user?.role?.toLowerCase()
+  const isAdmin = role === 'admin' || role === 'developer'
+
+  return (
+    <div className="settings-container">
+      <div className="settings-header">
+        <h1>System Settings</h1>
+        <p>Manage your account and team</p>
+      </div>
+
+      <div className="settings-layout">
+        {/* Sidebar Navigation */}
+        <aside className="settings-nav">
+          <button 
+            className={`settings-nav-item ${activeTab === 'account' ? 'active' : ''}`}
+            onClick={() => setActiveTab('account')}
+          >
+            <User size={18} /> My Account
+          </button>
+          {isAdmin && (
+            <button 
+              className={`settings-nav-item ${activeTab === 'pos' ? 'active' : ''}`}
+              onClick={() => setActiveTab('pos')}
+            >
+              <Percent size={18} /> POS / PVS Setting
+            </button>
+          )}
+          {isAdmin && (
+            <button 
+              className={`settings-nav-item ${activeTab === 'printer' ? 'active' : ''}`}
+              onClick={() => setActiveTab('printer')}
+            >
+              <Printer size={18} /> Printer Settings
+            </button>
+          )}
+          {isAdmin && (
+            <button 
+              className={`settings-nav-item ${activeTab === 'users' ? 'active' : ''}`}
+              onClick={() => setActiveTab('users')}
+            >
+              <Users size={18} /> User Management
+            </button>
+          )}
+          {role === 'developer' && (
+            <button 
+              className={`settings-nav-item ${activeTab === 'developer' ? 'active' : ''}`}
+              onClick={() => setActiveTab('developer')}
+            >
+              <Lock size={18} /> Developer
+            </button>
+          )}
+          {role === 'developer' && (
+            <button 
+              className={`settings-nav-item ${activeTab === 'print_slip' ? 'active' : ''}`}
+              onClick={() => setActiveTab('print_slip')}
+            >
+              <FileText size={18} /> Print Slip Settings
+            </button>
+          )}
+        </aside>
+
+        {/* Content Area */}
+        <main className="settings-content">
+          {activeTab === 'printer' && isAdmin && (
+            <PrinterSettingsCard />
+          )}
+          {activeTab === 'print_slip' && role === 'developer' && (
+            <div className="fade-in">
+              <PrintSlipSettings />
+            </div>
+          )}
+          {activeTab === 'developer' && role === 'developer' && (
+            <div className="settings-card fade-in">
+              <div className="card-header">
+                <h2>Developer Settings</h2>
+                <p>System-level configuration, POS click rules and overrides</p>
+              </div>
+              <div className="form-grid" style={{ gridTemplateColumns: '1fr', gap: 16 }}>
+                {/* 1. Single Item Click Behavior */}
+                <div className="form-group" style={{ background: 'var(--surface-2, #f8f9fa)', padding: 18, borderRadius: 10, border: '1px solid var(--border-color, #e0e0e0)' }}>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>
+                    Single Item Click Behavior
+                  </div>
+                  <p style={{ margin: '0 0 12px 0', fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    Controls the behavior when clicking a menu item that has only one available size or option. Items with multiple sizes will always show the size selection modal.
+                  </p>
+                  <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 14, fontWeight: 600 }}>
+                      <input 
+                        type="radio" 
+                        name="single_item_click_behavior" 
+                        value="direct" 
+                        checked={singleItemClickBehavior === 'direct'}
+                        onChange={() => handleSingleItemClickBehaviorChange('direct')}
+                        style={{ accentColor: 'var(--primary, #9A2127)', width: 16, height: 16, cursor: 'pointer' }}
+                      />
+                      Direct Add to Cart
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 14, fontWeight: 600 }}>
+                      <input 
+                        type="radio" 
+                        name="single_item_click_behavior" 
+                        value="ask" 
+                        checked={singleItemClickBehavior === 'ask'}
+                        onChange={() => handleSingleItemClickBehaviorChange('ask')}
+                        style={{ accentColor: 'var(--primary, #9A2127)', width: 16, height: 16, cursor: 'pointer' }}
+                      />
+                      Ask Before Adding (Modal)
+                    </label>
+                  </div>
+                </div>
+
+                {/* 2. Duplicate Menu Item Protection */}
+                <div className="form-group" style={{ background: 'var(--surface-2, #f8f9fa)', padding: 18, borderRadius: 10, border: '1px solid var(--border-color, #e0e0e0)' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>
+                    <span>Duplicate Menu Item Protection</span>
+                    <input 
+                      type="checkbox" 
+                      style={{ width: 20, height: 20, cursor: 'pointer', accentColor: 'var(--primary, #9A2127)' }}
+                      checked={duplicateProtection}
+                      onChange={toggleDuplicateProtection}
+                    />
+                  </label>
+                  <p style={{ margin: '6px 0 0 0', fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    When enabled, prevents accidental double-click additions (5-second protection window) and avoids auto-incrementing quantity upon repeated clicks of an already-added item. Quantity changes must be done via the cart +/- buttons.
+                  </p>
+                </div>
+
+                {/* 3. Lock System (Pending Dues) */}
+                <div className="form-group" style={{ background: 'var(--surface-2, #f8f9fa)', padding: 18, borderRadius: 10, border: '1px solid var(--border-color, #e0e0e0)' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', fontSize: 15, fontWeight: 'bold', color: 'var(--red)' }}>
+                    <input 
+                      type="checkbox" 
+                      style={{ width: 18, height: 18, cursor: 'pointer', accentColor: 'var(--red)' }}
+                      checked={systemLocked}
+                      onChange={toggleSystemLock}
+                    />
+                    Lock System (Pending Dues)
+                  </label>
+                  <p style={{ margin: '6px 0 0 28px', fontSize: 13, color: 'var(--text-secondary)' }}>
+                    If enabled, all users (except developers) will be locked out of the system and presented with a payment pending screen.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'account' && (
+            <div className="settings-card fade-in">
+              <div className="card-header">
+                <h2>Account Information</h2>
+                <p>Update your profile details and password</p>
+              </div>
+              <form onSubmit={handleUpdateProfile} className="settings-form">
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label>Username / Display Name</label>
+                    <div className="input-with-icon">
+                      <User size={16} />
+                      <input 
+                        type="text" 
+                        value={profileForm.username} 
+                        onChange={e => setProfileForm({...profileForm, username: e.target.value})}
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div className="form-group">
+                    <label>Email Address</label>
+                    <div className="input-with-icon">
+                      <Mail size={16} />
+                      <input 
+                        type="email" 
+                        value={profileForm.email} 
+                        onChange={e => setProfileForm({...profileForm, email: e.target.value})}
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div className="form-group">
+                    <label>Account Role</label>
+                    <div className="input-with-icon readonly">
+                      <Shield size={16} />
+                      <input type="text" value={user?.role || 'Admin'} readOnly />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="divider" />
+
+                <div className="card-header" style={{ padding: '0 0 16px' }}>
+                  <h2>Change Password</h2>
+                  <p>Leave blank to keep current password</p>
+                </div>
+
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label>New Password</label>
+                    <div className="input-with-icon">
+                      <Lock size={16} />
+                      <input 
+                        type={showPass ? 'text' : 'password'} 
+                        value={profileForm.password} 
+                        onChange={e => setProfileForm({...profileForm, password: e.target.value})}
+                        placeholder="••••••••"
+                      />
+                      <button type="button" className="eye-toggle" onClick={togglePass}>
+                        {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="form-group">
+                    <label>Confirm Password</label>
+                    <div className="input-with-icon">
+                      <Lock size={16} />
+                      <input 
+                        type={showPass ? 'text' : 'password'} 
+                        value={profileForm.confirmPassword} 
+                        onChange={e => setProfileForm({...profileForm, confirmPassword: e.target.value})}
+                        placeholder="••••••••"
+                      />
+                      <button type="button" className="eye-toggle" onClick={togglePass}>
+                        {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ marginTop: 32 }}>
+                  <button type="submit" className="btn-save" disabled={loading}>
+                    {loading ? 'Saving...' : <><CheckCircle2 size={18} /> Save Changes</>}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {activeTab === 'pos' && isAdmin && (
+            <div className="settings-card fade-in" style={{ padding: '20px 24px', maxWidth: '100%', overflowX: 'hidden' }}>
+              <div className="card-header" style={{ marginBottom: 20 }}>
+                <h2 style={{ fontSize: 20, fontWeight: 700 }}>POS / PVS Setting</h2>
+                <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginTop: 4 }}>
+                  Configure sidebar navigation, order discounts, receipt numbering, and table selection.
+                </p>
+              </div>
+
+              <form onSubmit={handleSavePosSettings} className="settings-form" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                {/* 1. Sidebar Navigation Behavior */}
+                <div style={{
+                  background: 'var(--surface-2, #f8f9fa)',
+                  padding: 16,
+                  borderRadius: 10,
+                  border: '1px solid var(--border-color, #e0e0e0)'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: 200, flex: 1 }}>
+                      <div style={{ fontSize: 15, fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: 8 }}>
+                        Sidebar Hover Behavior
+                      </div>
+                      <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
+                        {sidebarHoverBehavior
+                          ? 'ON: Moving mouse over sidebar expands it; moving away collapses it.'
+                          : 'OFF: Sidebar stays in manual mode (click logo to toggle).'}
+                      </p>
+                    </div>
+
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={handleToggleSidebarHover}
+                      onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && handleToggleSidebarHover()}
+                      style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}
+                    >
+                      <span style={{ fontSize: 12, fontWeight: 'bold', color: sidebarHoverBehavior ? 'var(--green, #10b981)' : '#888' }}>
+                        {sidebarHoverBehavior ? 'ON' : 'OFF'}
+                      </span>
+                      <div style={{
+                        width: 44,
+                        height: 24,
+                        borderRadius: 12,
+                        backgroundColor: sidebarHoverBehavior ? 'var(--primary, #9A2127)' : '#ccc',
+                        position: 'relative',
+                        transition: 'background-color 0.2s ease',
+                        flexShrink: 0
+                      }}>
+                        <div style={{
+                          width: 18,
+                          height: 18,
+                          borderRadius: '50%',
+                          backgroundColor: '#fff',
+                          position: 'absolute',
+                          top: 3,
+                          left: sidebarHoverBehavior ? 23 : 3,
+                          transition: 'left 0.2s ease',
+                          boxShadow: '0 1px 3px rgba(0,0,0,0.3)'
+                        }} />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. Order Discounts */}
+                <div style={{
+                  background: 'var(--surface-2, #f8f9fa)',
+                  padding: 16,
+                  borderRadius: 10,
+                  border: '1px solid var(--border-color, #e0e0e0)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 14
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: 200, flex: 1 }}>
+                      <div style={{ fontSize: 15, fontWeight: 'bold' }}>Automatic Order Discount</div>
+                      <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
+                        Automatically apply default discount percentage or fixed amount to orders.
+                      </p>
+                    </div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>
+                      <input 
+                        type="checkbox" 
+                        style={{ width: 18, height: 18, cursor: 'pointer' }}
+                        checked={posSettings.enableAutoDiscount}
+                        onChange={e => setPosSettings({ ...posSettings, enableAutoDiscount: e.target.checked })}
+                      />
+                      {posSettings.enableAutoDiscount ? 'Enabled' : 'Disabled'}
+                    </label>
+                  </div>
+
+                  {posSettings.enableAutoDiscount && (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, paddingTop: 10, borderTop: '1px dashed var(--border-color, #ddd)' }}>
+                      <div>
+                        <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Default Discount Value</label>
+                        <div className="input-with-icon">
+                          <Percent size={16} />
+                          <input 
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            placeholder="e.g. 10"
+                            value={posSettings.defaultDiscountPercent ?? ''}
+                            onChange={e => setPosSettings({ ...posSettings, defaultDiscountPercent: parseFloat(e.target.value) || 0 })}
+                            style={{ padding: '8px 12px 8px 36px', fontSize: 13, width: '100%' }}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 6 }}>Discount Mode</label>
+                        <div style={{ display: 'flex', gap: 16, alignItems: 'center', height: 38 }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13 }}>
+                            <input 
+                              type="radio" 
+                              name="defaultType" 
+                              value="percent" 
+                              checked={posSettings.defaultType === 'percent'} 
+                              onChange={e => setPosSettings({ ...posSettings, defaultType: e.target.value })} 
+                            />
+                            Percentage (%)
+                          </label>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13 }}>
+                            <input 
+                              type="radio" 
+                              name="defaultType" 
+                              value="amount" 
+                              checked={posSettings.defaultType === 'amount'} 
+                              onChange={e => setPosSettings({ ...posSettings, defaultType: e.target.value })} 
+                            />
+                            Fixed ({CURRENCY})
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div style={{ paddingTop: 8 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13, fontWeight: 500 }}>
+                      <input 
+                        type="checkbox" 
+                        style={{ width: 16, height: 16, cursor: 'pointer' }}
+                        checked={posSettings.allowDiscountEdit !== false}
+                        onChange={e => setPosSettings({ ...posSettings, allowDiscountEdit: e.target.checked })}
+                      />
+                      Allow Operators / Staff to Edit or Override Discount Field
+                    </label>
+                  </div>
+                </div>
+
+                {/* 3. Slip Number Settings */}
+                <div style={{
+                  background: 'var(--surface-2, #f8f9fa)',
+                  padding: 16,
+                  borderRadius: 10,
+                  border: '1px solid var(--border-color, #e0e0e0)'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: 200, flex: 1 }}>
+                      <div style={{ fontSize: 15, fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <Hash size={16} /> Receipt Slip Numbering
+                      </div>
+                      <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
+                        {posSettings.enableSlipNumber !== false 
+                          ? 'ON: Sequential slip number printed on customer receipts.' 
+                          : 'OFF: Slip numbers hidden on printed receipts.'}
+                      </p>
+                    </div>
+
+                    <div 
+                      role="button"
+                      tabIndex={0}
+                      onClick={handleToggleSlipNumber}
+                      onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && handleToggleSlipNumber()}
+                      style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}
+                    >
+                      <span style={{ fontSize: 12, fontWeight: 'bold', color: posSettings.enableSlipNumber !== false ? 'var(--green, #10b981)' : '#888' }}>
+                        {posSettings.enableSlipNumber !== false ? 'ON' : 'OFF'}
+                      </span>
+                      <div style={{
+                        width: 44,
+                        height: 24,
+                        borderRadius: 12,
+                        backgroundColor: posSettings.enableSlipNumber !== false ? 'var(--primary, #9A2127)' : '#ccc',
+                        position: 'relative',
+                        transition: 'background-color 0.2s',
+                        flexShrink: 0
+                      }}>
+                        <div style={{
+                          width: 18,
+                          height: 18,
+                          borderRadius: '50%',
+                          backgroundColor: '#fff',
+                          position: 'absolute',
+                          top: 3,
+                          left: posSettings.enableSlipNumber !== false ? 23 : 3,
+                          transition: 'left 0.2s',
+                          boxShadow: '0 1px 3px rgba(0,0,0,0.3)'
+                        }} />
+                      </div>
+                    </div>
+                  </div>
+
+                  {posSettings.enableSlipNumber !== false && (
+                    <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px dashed var(--border-color, #ddd)' }}>
+                      <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                        Starting / Next Slip Number <span style={{ fontWeight: 'normal', color: 'var(--text-secondary)' }}>(Optional)</span>
+                      </label>
+                      <div className="input-with-icon" style={{ maxWidth: 260 }}>
+                        <Hash size={16} />
+                        <input 
+                          type="number"
+                          min="1"
+                          placeholder="Automatic sequence"
+                          value={posSettings.nextSlipNumber ?? ''}
+                          onChange={e => setPosSettings({ 
+                            ...posSettings, 
+                            nextSlipNumber: e.target.value === '' ? '' : parseInt(e.target.value, 10) 
+                          })}
+                          style={{ padding: '8px 12px 8px 36px', fontSize: 13, width: '100%' }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* 4. Dine-In Table Management Setting */}
+                <div style={{
+                  background: 'var(--surface-2, #f8f9fa)',
+                  padding: 16,
+                  borderRadius: 10,
+                  border: '1px solid var(--border-color, #e0e0e0)'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: 200, flex: 1 }}>
+                      <div style={{ fontSize: 15, fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <Utensils size={16} /> Dine-In Table Selection
+                      </div>
+                      <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
+                        {tableSelectionEnabled 
+                          ? 'ON: Dine-In opens table grid first before menu items.' 
+                          : 'OFF: Dine-In opens menu items directly.'}
+                      </p>
+                    </div>
+
+                    <div 
+                      role="button"
+                      tabIndex={0}
+                      onClick={handleToggleTableSelection}
+                      onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && handleToggleTableSelection()}
+                      style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}
+                    >
+                      <span style={{ fontSize: 12, fontWeight: 'bold', color: tableSelectionEnabled ? 'var(--green, #10b981)' : '#888' }}>
+                        {tableSelectionEnabled ? 'ON' : 'OFF'}
+                      </span>
+                      <div style={{
+                        width: 44,
+                        height: 24,
+                        borderRadius: 12,
+                        backgroundColor: tableSelectionEnabled ? 'var(--primary, #9A2127)' : '#ccc',
+                        position: 'relative',
+                        transition: 'background-color 0.2s ease',
+                        flexShrink: 0
+                      }}>
+                        <div style={{
+                          width: 18,
+                          height: 18,
+                          borderRadius: '50%',
+                          backgroundColor: '#fff',
+                          position: 'absolute',
+                          top: 3,
+                          left: tableSelectionEnabled ? 23 : 3,
+                          transition: 'left 0.2s ease',
+                          boxShadow: '0 1px 3px rgba(0,0,0,0.3)'
+                        }} />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ marginTop: 10 }}>
+                  <button type="submit" className="btn-save">
+                    <CheckCircle2 size={18} /> Save POS Setting
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {activeTab === 'users' && isAdmin && (
+            <div className="fade-in">
+              {isAddingUser ? (
+                <div className="settings-card">
+                  <div className="card-header">
+                    <h2>{editingUser ? 'Edit User' : 'Add New User'}</h2>
+                    <p>{editingUser ? `Updating details for ${editingUser.username}` : 'Create a new account for your team'}</p>
+                  </div>
+                  <form onSubmit={editingUser ? handleUpdateUser : handleCreateUser} className="settings-form">
+                    <div className="form-grid">
+                      <div className="form-group">
+                        <label>Username</label>
+                        <input 
+                          type="text" 
+                          value={userForm.username} 
+                          onChange={e => setUserForm({...userForm, username: e.target.value})}
+                          required
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label>Email Address</label>
+                        <input 
+                          type="email" 
+                          value={userForm.email} 
+                          onChange={e => setUserForm({...userForm, email: e.target.value})}
+                          required
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label>Role</label>
+                        <select 
+                          value={userForm.role}
+                          onChange={e => setUserForm({...userForm, role: e.target.value})}
+                        >
+                          <option value="Admin">Admin</option>
+                          <option value="Operator">Operator</option>
+                          {user?.role?.toLowerCase() === 'developer' && <option value="Developer">Developer</option>}
+                        </select>
+                      </div>
+                      <div className="form-group">
+                        <label>{editingUser ? 'New Password (Optional)' : 'Password'}</label>
+                        <input 
+                          type="password" 
+                          value={userForm.password} 
+                          onChange={e => setUserForm({...userForm, password: e.target.value})}
+                          required={!editingUser}
+                          placeholder={editingUser ? 'Leave blank to keep current' : ''}
+                          disabled={editingUser?.role?.toLowerCase() === 'developer' && user.role?.toLowerCase() !== 'developer'}
+                        />
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 12, marginTop: 24 }}>
+                      <button type="submit" className="btn-save" disabled={loading}>
+                        {loading ? 'Processing...' : editingUser ? 'Update User' : 'Create User'}
+                      </button>
+                      <button 
+                        type="button" 
+                        className="btn-cancel" 
+                        onClick={() => {
+                          setIsAddingUser(false)
+                          setEditingUser(null)
+                          setUserForm({ username: '', email: '', password: '', role: 'Operator' })
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              ) : (
+                <div className="settings-card">
+                  <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div>
+                      <h2>Team Members</h2>
+                      <p>Manage access levels and account status</p>
+                    </div>
+                    <button className="btn-add-user" onClick={() => setIsAddingUser(true)}>
+                      <UserPlus size={18} /> Add User
+                    </button>
+                  </div>
+                  
+                  <div className="users-table-wrap">
+                    <table className="users-table">
+                      <thead>
+                        <tr>
+                          <th>User</th>
+                          <th>Role</th>
+                          <th>Date Joined</th>
+                          <th style={{ textAlign: 'right' }}>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {users.map(u => (
+                          <tr key={u.id}>
+                            <td>
+                              <div className="user-info-cell">
+                                <div className="user-avatar-sm">
+                                  {u.username[0].toUpperCase()}
+                                </div>
+                                <div>
+                                  <div className="user-name">{u.username}</div>
+                                  <div className="user-email">{u.email}</div>
+                                </div>
+                              </div>
+                            </td>
+                            <td>
+                              <span className={`role-badge ${u.role.toLowerCase()}`}>
+                                {u.role === 'Admin' ? <ShieldCheck size={14} /> : u.role === 'Developer' ? <Shield size={14} /> : <User size={14} />}
+                                {u.role}
+                              </span>
+                            </td>
+                            <td>{new Date(u.created_at).toLocaleDateString()}</td>
+                            <td>
+                              <div className="user-actions">
+                                <button 
+                                  className="action-btn edit" 
+                                  onClick={() => openEdit(u)} 
+                                  title="Edit User"
+                                  disabled={u.role?.toLowerCase() === 'developer' && user.role?.toLowerCase() !== 'developer'}
+                                >
+                                  <Pencil size={16} />
+                                </button>
+                                <button 
+                                  className="action-btn delete" 
+                                  onClick={() => handleDeleteUser(u.id)} 
+                                  title="Delete User"
+                                  disabled={(u.id === user.id) || (u.role?.toLowerCase() === 'developer' && user.role?.toLowerCase() !== 'developer')}
+                                >
+                                  <Trash2 size={16} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+
+      <style>{`
+        .settings-container {
+          padding: 24px;
+          max-width: 1200px;
+          margin: 0 auto;
+        }
+
+        .settings-header {
+          margin-bottom: 32px;
+        }
+
+        .settings-header h1 {
+          margin: 0;
+          font-size: 24px;
+          font-weight: 800;
+          color: var(--text-primary);
+        }
+
+        .settings-header p {
+          margin: 4px 0 0;
+          color: var(--text-secondary);
+          font-size: 14px;
+        }
+
+        .settings-layout {
+          display: grid;
+          grid-template-columns: 240px 1fr;
+          gap: 32px;
+          align-items: start;
+        }
+
+        /* Nav Sidebar */
+        .settings-nav {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+
+        .settings-nav-item {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          padding: 12px 16px;
+          border-radius: 12px;
+          border: none;
+          background: transparent;
+          color: var(--text-secondary);
+          font-size: 14px;
+          font-weight: 600;
+          text-align: left;
+          cursor: pointer;
+          transition: all 0.2s;
+        }
+
+        .settings-nav-item:hover {
+          background: var(--surface-2);
+          color: var(--text-primary);
+        }
+
+        .settings-nav-item.active {
+          background: color-mix(in srgb, var(--red) 10%, transparent);
+          color: var(--red);
+          border: 1px solid color-mix(in srgb, var(--red) 20%, transparent);
+        }
+
+        /* Settings Card */
+        .settings-card {
+          background: white;
+          border: 1px solid var(--surface-2);
+          border-radius: 20px;
+          padding: 24px;
+          box-shadow: var(--shadow);
+        }
+
+        .card-header {
+          margin-bottom: 24px;
+        }
+
+        .card-header h2 {
+          margin: 0;
+          font-size: 18px;
+          color: var(--text-primary);
+          font-weight: 700;
+        }
+
+        .card-header p {
+          margin: 4px 0 0;
+          color: var(--text-muted);
+          font-size: 14px;
+        }
+
+        /* Form Styling */
+        .settings-form {
+          display: flex;
+          flex-direction: column;
+        }
+
+        .form-grid {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 20px;
+        }
+
+        .form-group {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+
+        .form-group label {
+          font-size: 13px;
+          font-weight: 600;
+          color: var(--text-secondary);
+        }
+
+        .input-with-icon {
+          position: relative;
+          width: 100%;
+          display: flex;
+          align-items: center;
+        }
+
+        .input-with-icon svg:first-child {
+          position: absolute;
+          left: 14px;
+          color: var(--text-muted);
+          z-index: 10;
+          pointer-events: none;
+        }
+
+        .input-with-icon input, 
+        .form-group input, 
+        .form-group select {
+          width: 100%;
+          padding: 12px 42px 12px 42px;
+          background: var(--surface);
+          border: 1.5px solid var(--surface-2);
+          border-radius: 12px;
+          color: var(--text-primary);
+          font-size: 14px;
+          outline: none;
+          transition: all 0.2s;
+          display: block;
+        }
+
+        .form-group input:not([readonly]):focus,
+        .form-group select:focus {
+          border-color: var(--red);
+          background: white;
+          box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 10%, transparent);
+        }
+
+        .input-with-icon.readonly input {
+          background: var(--surface-2);
+          color: var(--text-muted);
+          cursor: default;
+        }
+
+        .form-group select {
+          padding-left: 14px;
+          appearance: none;
+          background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='rgba(0,0,0,0.3)' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+          background-repeat: no-repeat;
+          background-position: right 14px center;
+        }
+
+        .input-with-icon .eye-toggle {
+          position: absolute;
+          right: 4px;
+          top: 50%;
+          transform: translateY(-50%);
+          background: transparent;
+          border: none;
+          color: var(--text-muted);
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 34px;
+          height: 34px;
+          border-radius: 50%;
+          z-index: 20;
+          transition: all 0.2s;
+        }
+
+        .input-with-icon .eye-toggle:hover {
+          background: var(--surface-2);
+          color: var(--red);
+        }
+
+        .divider {
+          height: 1px;
+          background: var(--surface-2);
+          margin: 32px 0;
+        }
+
+        /* Buttons */
+        .btn-save {
+          padding: 12px 24px;
+          background: linear-gradient(135deg, var(--red), var(--red-dark));
+          border: none;
+          border-radius: 10px;
+          color: #fff;
+          font-size: 15px;
+          font-weight: 700;
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+          transition: all 0.2s;
+          box-shadow: 0 4px 12px rgba(227, 24, 55, 0.2);
+        }
+
+        .btn-save:hover { 
+          opacity: 0.95;
+          transform: translateY(-1px);
+          box-shadow: 0 6px 16px rgba(227, 24, 55, 0.3);
+        }
+        
+        .btn-save:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+        .btn-cancel {
+          padding: 12px 24px;
+          background: white;
+          border: 1.5px solid var(--surface-2);
+          border-radius: 10px;
+          color: var(--text-secondary);
+          font-size: 15px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: all 0.2s;
+        }
+        
+        .btn-cancel:hover {
+          background: var(--surface);
+          color: var(--text-primary);
+        }
+
+        .btn-add-user {
+          padding: 10px 16px;
+          background: color-mix(in srgb, var(--red) 10%, transparent);
+          border: 1px solid color-mix(in srgb, var(--red) 20%, transparent);
+          border-radius: 10px;
+          color: var(--red);
+          font-size: 14px;
+          font-weight: 600;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          cursor: pointer;
+          transition: all 0.2s;
+        }
+        
+        .btn-add-user:hover {
+          background: var(--red);
+          color: white;
+        }
+
+        /* Users Table */
+        .users-table-wrap {
+          margin-top: 16px;
+          overflow-x: auto;
+        }
+
+        .users-table {
+          width: 100%;
+          border-collapse: collapse;
+        }
+
+        .users-table th {
+          text-align: left;
+          padding: 12px 16px;
+          font-size: 12px;
+          text-transform: uppercase;
+          letter-spacing: 1px;
+          color: var(--text-muted);
+          border-bottom: 2px solid var(--surface-2);
+        }
+
+        .users-table td {
+          padding: 16px;
+          border-bottom: 1px solid var(--surface-2);
+          color: var(--text-primary);
+        }
+
+        .user-info-cell {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+        }
+
+        .user-avatar-sm {
+          width: 32px;
+          height: 32px;
+          border-radius: 10px;
+          background: linear-gradient(135deg, var(--red), var(--orange));
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          color: white;
+          font-weight: bold;
+          font-size: 14px;
+        }
+
+        .user-name {
+          font-size: 14px;
+          font-weight: 600;
+          color: var(--text-primary);
+        }
+
+        .user-email {
+          font-size: 12px;
+          color: var(--text-muted);
+        }
+
+        .role-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 4px 10px;
+          border-radius: 20px;
+          font-size: 11px;
+          font-weight: 700;
+          text-transform: uppercase;
+        }
+
+        .role-badge.admin { background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--red); }
+        .role-badge.developer { background: color-mix(in srgb, #6366f1 10%, transparent); color: #6366f1; }
+        .role-badge.operator { background: rgba(74,144,226,0.1); color: #4A90E2; }
+
+        .user-actions {
+          display: flex;
+          justify-content: flex-end;
+          gap: 8px;
+        }
+
+        .action-btn {
+          width: 32px;
+          height: 32px;
+          border-radius: 8px;
+          border: 1px solid var(--surface-2);
+          background: white;
+          color: var(--text-muted);
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          transition: all 0.2s;
+        }
+
+        .action-btn:hover:not(:disabled) {
+          border-color: var(--text-primary);
+          color: var(--text-primary);
+          background: var(--surface);
+        }
+
+        .action-btn.delete:hover:not(:disabled) {
+          border-color: #ff6b6b;
+          color: #ff6b6b;
+          background: #fff5f5;
+        }
+        
+        .action-btn:disabled {
+          opacity: 0.3;
+          cursor: not-allowed;
+        }
+
+        .fade-in {
+          animation: fadeIn 0.3s ease-in-out;
+        }
+
+        @keyframes fadeIn {
+          from { opacity: 0; transform: translateY(10px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+
+        @media (max-width: 1000px) {
+          .settings-layout {
+            grid-template-columns: 1fr;
+          }
+          
+          .settings-nav {
+            flex-direction: row;
+            overflow-x: auto;
+            padding-bottom: 8px;
+          }
+          
+          .form-grid {
+            grid-template-columns: 1fr;
+          }
+        }
+      `}</style>
+    </div>
+  )
+}

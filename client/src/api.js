@@ -1,0 +1,36 @@
+import axios from 'axios'
+import { STORAGE_TOKEN_KEY } from './branding'
+
+const api = axios.create({
+  baseURL: import.meta.env.VITE_API_URL || '',
+})
+
+// Add request interceptor
+api.interceptors.request.use(config => {
+  const token = localStorage.getItem(STORAGE_TOKEN_KEY)
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`
+  }
+  return config
+}, error => {
+  return Promise.reject(error)
+})
+
+// Add response interceptor for token expiration
+api.interceptors.response.use(response => response, error => {
+  if (error.response && error.response.status === 423) {
+    if (window.location.pathname !== '/locked') {
+      window.location.href = '/locked'
+    }
+  } else if (error.response && (error.response.status === 401 || error.response.status === 403)) {
+    // Only redirect if not already on the login page
+    if (window.location.pathname !== '/login') {
+      localStorage.removeItem(STORAGE_TOKEN_KEY)
+      localStorage.removeItem('user')
+      window.location.href = '/login?session_expired=true'
+    }
+  }
+  return Promise.reject(error)
+})
+
+export default api
