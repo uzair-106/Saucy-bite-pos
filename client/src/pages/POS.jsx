@@ -984,16 +984,16 @@ export default function POS() {
     if (details?.appliedRules && details.appliedRules.length > 0) {
       discountBreakdownHtml = `
         <div class="divider"></div>
-        <div style="font-size: 11px; font-weight: bold; text-align: left; margin: 2px 0;">APPLIED DISCOUNTS (${details.overallDiscountType || 'Khata'})</div>
+        <div style="font-size: 10px; font-weight: 700; text-align: left; margin: 2px 0; text-transform: uppercase; letter-spacing: 0.5px;">APPLIED DISCOUNTS (${details.overallDiscountType || 'Khata'})</div>
         ${details.appliedRules.map(r => `
-          <div class="row" style="font-size: 11px;">
-            <span>${r.description}</span>
-            <span>${r.discountType === 'percent' ? `${r.rateFormatted} (-${CURRENCY}${parseFloat(r.totalAmount || 0).toFixed(2)})` : `-${CURRENCY}${parseFloat(r.totalAmount || 0).toFixed(2)}`}</span>
+          <div class="discount-rule-row">
+            <span style="font-weight: 400; color: #222;">${r.description}</span>
+            <span style="font-weight: 600;">${r.discountType === 'percent' ? `${r.rateFormatted} (-${CURRENCY}${parseFloat(r.totalAmount || 0).toFixed(2)})` : `-${CURRENCY}${parseFloat(r.totalAmount || 0).toFixed(2)}`}</span>
           </div>
         `).join('')}
-        <div class="row" style="font-weight: bold; border-top: 1px dotted #000; padding-top: 2px;">
+        <div class="total-row" style="font-weight: 700; border-top: 1px dotted #000; padding-top: 2px; margin-top: 2px;">
           <span>Total Discount</span>
-          <span>-${CURRENCY}${discountValAmt.toFixed(2)}</span>
+          <span style="font-weight: 700;">-${CURRENCY}${discountValAmt.toFixed(2)}</span>
         </div>
       `;
     } else if (discountValAmt > 0) {
@@ -1003,10 +1003,10 @@ export default function POS() {
     }
 
     const itemRows = itemsList.map((item, index) => `
-      <div class="row">
-        <span class="item-name">${index + 1}. ${item.name || item.item_name}</span>
-        <span class="item-qty">${item.qty}</span>
-        <span class="item-price">${CURRENCY}${parseFloat((item.price || item.unit_price) * item.qty).toFixed(2)}</span>
+      <div class="item-row">
+        <span class="col-name">${index + 1}. ${item.name || item.item_name}</span>
+        <span class="col-qty">${item.qty}</span>
+        <span class="col-price">${CURRENCY}${parseFloat((item.price || item.unit_price) * item.qty).toFixed(2)}</span>
       </div>`).join('')
 
     const html = `<!DOCTYPE html>
@@ -1015,102 +1015,237 @@ export default function POS() {
   <meta charset="UTF-8"/>
   <title>${BRAND_NAME} Receipt</title>
   <style>
-    /* 72mm thermal roll = ~272px printable area */
+    /* 80mm thermal roll standard (~72mm printable width) */
     @page {
       size: 80mm auto;
       margin: 0;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-weight: bold; }
-    body {
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
       width: 100%;
-      font-family: Tahoma, Geneva, sans-serif;
-      font-size: 12px;
-      color: #000;
+      max-width: 100%;
+      margin: 0;
+      padding: 0;
       background: #fff;
-      padding: 2px 10px 6px 15px;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
     }
-    .center { text-align: center; }
-    h2 { font-size: 14px; font-weight: bold; margin-bottom: 4px; }
-    .sub { font-size: 11px; color: #000; margin-bottom: 2px; }
-    .divider {
-      border-top: 1px dashed #000;
-      margin: 6px 0;
-    }
-    .row {
-      display: flex;
-      justify-content: space-between;
-      padding: 2px 0;
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, Tahoma, sans-serif;
       font-size: 12px;
+      font-weight: 400;
+      line-height: 1.35;
+      color: #000;
+      margin: 0;
+      padding: 0;
     }
-    .item-name {
-      flex: 2;
-      margin-right: 2px;
-      word-break: break-word;
-    }
-    .item-qty {
-      width: 30px;
-      text-align: center;
-      margin-right: 2px;
-    }
-    .item-price { 
-      flex: 1.2;
-      text-align: right; 
-      white-space: nowrap; 
+    .slip-container {
+      width: 65mm;
+      max-width: 65mm;
+      box-sizing: border-box;
+      margin: 0;
+      padding: 2px 2mm 10px 1mm;
       overflow: hidden;
     }
+    .center {
+      text-align: center;
+    }
+    .restaurant-name {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      margin-bottom: 2px;
+      text-transform: uppercase;
+    }
+    .tagline {
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 2px;
+    }
+    .sub {
+      font-size: 11px;
+      font-weight: 500;
+      color: #000;
+      margin-bottom: 2px;
+    }
+    .order-title {
+      margin: 4px 0 2px 0;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+    .table-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin-bottom: 2px;
+    }
+    .order-type-badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      margin: 2px 0;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .divider {
+      border-top: 1px dashed #000;
+      margin: 5px 0;
+    }
+    .dotted {
+      border-top: 1px dotted #444;
+      margin: 5px 0;
+    }
+    .meta-section {
+      text-align: left;
+      font-size: 11px;
+      line-height: 1.4;
+      padding: 2px 0;
+    }
+    .meta-line {
+      margin: 1.5px 0;
+      text-align: left;
+    }
+    .meta-line strong {
+      font-weight: 600;
+      color: #000;
+      margin-right: 4px;
+    }
+    .meta-line span {
+      font-weight: 500;
+      color: #000;
+    }
+    /* Items Table */
+    .table-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 3px 0;
+      font-size: 11px;
+      font-weight: 700;
+      border-bottom: 1px dotted #000;
+      margin-bottom: 3px;
+      text-transform: uppercase;
+    }
+    .item-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      padding: 2.5px 0;
+      font-size: 12px;
+      width: 100%;
+    }
+    .col-name {
+      flex: 1 1 auto;
+      text-align: left;
+      padding-right: 4px;
+      word-break: break-word;
+      font-weight: 400;
+      line-height: 1.3;
+    }
+    .col-qty {
+      width: 26px;
+      flex: 0 0 26px;
+      text-align: center;
+      font-weight: 600;
+    }
+    .col-price {
+      width: 62px;
+      flex: 0 0 62px;
+      text-align: right;
+      font-weight: 500;
+      color: #000;
+      white-space: nowrap;
+    }
+    /* Totals */
     .total-row {
       display: flex;
       justify-content: space-between;
+      align-items: center;
       padding: 2px 0;
+      font-size: 12px;
+      font-weight: 400;
     }
-    .grand {
-      font-size: 16px;
-      font-weight: bold;
-      border-top: 2px solid #000;
-      border-bottom: 2px solid #000;
-      padding: 4px 0;
+    .total-row span:last-child {
+      font-weight: 600;
+      text-align: right;
+      white-space: nowrap;
+    }
+    .total-row.grand {
+      font-size: 14px;
+      font-weight: 700;
+      border-top: 1px dashed #000;
+      border-bottom: 1px dashed #000;
+      padding: 3px 0;
       margin: 4px 0;
     }
-    .footer { margin-top: 8px; font-size: 11px; color: #000; }
-    .dotted { border-top: 1px dotted #000; margin: 6px 0; }
+    .total-row.grand span:first-child {
+      font-weight: 700;
+    }
+    .total-row.grand span:last-child {
+      font-weight: 700;
+      font-size: 15px;
+    }
+    .discount-rule-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 1.5px 0;
+      font-size: 11px;
+    }
+    .footer {
+      margin-top: 10px;
+      font-size: 11px;
+      font-weight: 500;
+      color: #000;
+      line-height: 1.4;
+    }
+    .footer p {
+      color: #000;
+      font-weight: 500;
+    }
   </style>
 </head>
 <body>
+<div class="slip-container">
   <div class="center">
-    ${printSlipSettings?.show_logo !== false ? `<img src="${logo}" style="width: 50%; max-height: 90px; object-fit: contain; margin-top: 1px; margin-bottom: 2px;" />` : ''}
-    ${printSlipSettings?.show_name_top !== false ? `<div style="font-size: 16px; font-weight: 900; letter-spacing: 0.5px; margin-bottom: 2px;">${printSlipSettings?.restaurant_name || BRAND_NAME}</div>` : ''}
-    ${printSlipSettings?.show_tagline && printSlipSettings?.restaurant_tagline ? `<div style="font-size: 10px; font-weight: bold; text-transform: uppercase; margin-bottom: 2px;">${printSlipSettings.restaurant_tagline}</div>` : ''}
+    ${printSlipSettings?.show_logo !== false ? `<img src="${logo}" style="width: 48%; max-height: 80px; object-fit: contain; margin: 0 auto 3px auto; display: block;" />` : ''}
+    ${printSlipSettings?.show_name_top !== false ? `<div class="restaurant-name">${printSlipSettings?.restaurant_name || BRAND_NAME}</div>` : ''}
+    ${printSlipSettings?.show_tagline && printSlipSettings?.restaurant_tagline ? `<div class="tagline">${printSlipSettings.restaurant_tagline}</div>` : ''}
     ${printSlipSettings?.show_opening_time && printSlipSettings?.opening_time ? `<p class="sub">Open: ${printSlipSettings.opening_time}</p>` : ''}
     ${printSlipSettings?.show_address_top && printSlipSettings?.restaurant_address ? `<p class="sub">${printSlipSettings.restaurant_address}</p>` : ''}
     ${posSettings?.enableSlipNumber !== false ? `
-    <div style="margin: 4px 0; font-size: 18px; font-weight: 900;">
+    <div class="order-title">
       Order #${slipNumber && slipNumber !== '-' ? slipNumber : orderId}
     </div>
     ` : ''}
-    ${custOrderType === 'Dine-in' && custTableNumber ? `<div style="font-size: 16px; font-weight: 900; margin-bottom: 2px;">Table: ${custTableNumber}</div>` : ''}
-    <p class="sub" style="margin-bottom: 2px;">${now2.toLocaleDateString()} ${now2.toLocaleTimeString()}</p>
-    <div style="font-size: 12px; font-weight: bold; margin-top: 2px; margin-bottom: 2px; text-transform: uppercase;">
+    ${custOrderType === 'Dine-in' && custTableNumber ? `<div class="table-title">Table: ${custTableNumber}</div>` : ''}
+    <p class="sub">${now2.toLocaleDateString()} ${now2.toLocaleTimeString()}</p>
+    <div class="order-type-badge">
       ${custOrderType}
     </div>
   </div>
   ${custName || custPhone || custAddress || custOrderTaker || custDeliveryBoy || custOrderNote ? `
   <div class="divider"></div>
-  <div style="text-align: left; font-size: 11px;">
-    ${custName ? `<p style="margin: 2px 0;"><strong>Customer:</strong> ${custName}</p>` : ''}
-    ${custPhone ? `<p style="margin: 2px 0;"><strong>Phone:</strong> ${custPhone}</p>` : ''}
-    ${custAddress ? `<p style="margin: 2px 0;"><strong>Address:</strong> ${custAddress}</p>` : ''}
-    ${custOrderTaker ? `<p style="margin: 2px 0;"><strong>Order Taker:</strong> ${custOrderTaker}</p>` : ''}
-    ${custDeliveryBoy ? `<p style="margin: 2px 0;"><strong>Delivery Boy:</strong> ${custDeliveryBoy}</p>` : ''}
-    ${custOrderNote ? `<p style="margin: 2px 0;"><strong>Notes:</strong> ${custOrderNote}</p>` : ''}
+  <div class="meta-section">
+    ${custName ? `<div class="meta-line"><strong>Customer:</strong> <span>${custName}</span></div>` : ''}
+    ${custPhone ? `<div class="meta-line"><strong>Phone:</strong> <span>${custPhone}</span></div>` : ''}
+    ${custAddress ? `<div class="meta-line"><strong>Address:</strong> <span>${custAddress}</span></div>` : ''}
+    ${custOrderTaker ? `<div class="meta-line"><strong>Order Taker:</strong> <span>${custOrderTaker}</span></div>` : ''}
+    ${custDeliveryBoy ? `<div class="meta-line"><strong>Delivery Boy:</strong> <span>${custDeliveryBoy}</span></div>` : ''}
+    ${custOrderNote ? `<div class="meta-line"><strong>Notes:</strong> <span>${custOrderNote}</span></div>` : ''}
   </div>
   ` : ''}
   <div class="divider"></div>
-  <div class="row" style="font-weight:bold;">
-    <span class="item-name">Item</span>
-    <span class="item-qty">QTY</span>
-    <span class="item-price">Amount</span>
+  <div class="table-header">
+    <span class="col-name">Item</span>
+    <span class="col-qty">QTY</span>
+    <span class="col-price">Amount</span>
   </div>
-  <div class="divider"></div>
   ${itemRows}
   <div class="divider"></div>
   <div class="total-row"><span>Total Items</span><span>${itemsList.reduce((s, c) => s + c.qty, 0)}</span></div>
@@ -1126,17 +1261,18 @@ export default function POS() {
   <div class="center footer">
     <p>Thank you for your order!</p>
     <p>Come back soon 🍕</p>
-    ${printSlipSettings?.show_name_bottom !== false && printSlipSettings?.restaurant_name ? `<p style="margin-top: 4px; font-weight: bold;">${printSlipSettings.restaurant_name}</p>` : ''}
+    ${printSlipSettings?.show_name_bottom !== false && printSlipSettings?.restaurant_name ? `<p style="margin-top: 4px; font-weight: 700;">${printSlipSettings.restaurant_name}</p>` : ''}
     ${printSlipSettings?.show_address_bottom && printSlipSettings?.restaurant_address ? `<p class="sub">${printSlipSettings.restaurant_address}</p>` : ''}
     ${printSlipSettings?.show_contact_number && printSlipSettings?.restaurant_phone ? `<p class="sub">Tel: ${printSlipSettings.restaurant_phone}</p>` : ''}
     ${printSlipSettings?.show_additional_contact && printSlipSettings?.additional_contact ? `<p class="sub">Mobile: ${printSlipSettings.additional_contact}</p>` : ''}
     ${(printSlipSettings?.show_company_website || printSlipSettings?.show_company_phone) ? `
-      <div style="margin-top: 8px; padding-top: 4px; border-top: 1px dotted #888; font-size: 10px; color: #444;">
+      <div style="margin-top: 8px; padding-top: 4px; border-top: 1px dotted #000; font-size: 10px; color: #000; font-weight: 500;">
         ${printSlipSettings.show_company_website && printSlipSettings.company_website ? `<div>Powered by: ${printSlipSettings.company_website}</div>` : ''}
         ${printSlipSettings.show_company_phone && printSlipSettings.company_phone ? `<div>Support: ${printSlipSettings.company_phone}</div>` : ''}
       </div>
     ` : ''}
   </div>
+</div>
 </body>
 </html>`
 

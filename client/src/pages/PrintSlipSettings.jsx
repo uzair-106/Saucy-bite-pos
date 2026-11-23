@@ -121,59 +121,226 @@ export default function PrintSlipSettings() {
   <meta charset="UTF-8"/>
   <title>${settings.restaurant_name || 'Saucy Bite'} Receipt</title>
   <style>
-    @page { size: 80mm auto; margin: 0; }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-weight: bold; }
-    body {
-      width: 100%;
-      font-family: Tahoma, Geneva, sans-serif;
-      font-size: 12px;
-      color: #000;
-      background: #fff;
-      padding: 2px 10px 6px 15px;
+    /* 80mm thermal roll standard (~72mm printable width) */
+    @page {
+      size: 80mm auto;
+      margin: 0;
     }
-    .center { text-align: center; }
-    .sub { font-size: 11px; color: #000; margin-bottom: 2px; }
-    .divider { border-top: 1px dashed #000; margin: 6px 0; }
-    .row { display: flex; justify-content: space-between; padding: 2px 0; font-size: 12px; }
-    .item-name { flex: 2; margin-right: 2px; word-break: break-word; }
-    .item-qty { width: 30px; text-align: center; margin-right: 2px; }
-    .item-price { flex: 1.2; text-align: right; white-space: nowrap; }
-    .total-row { display: flex; justify-content: space-between; padding: 2px 0; }
-    .grand { font-size: 16px; font-weight: bold; border-top: 2px solid #000; border-bottom: 2px solid #000; padding: 4px 0; margin: 4px 0; }
-    .footer { margin-top: 8px; font-size: 11px; color: #000; }
-    .dotted { border-top: 1px dotted #000; margin: 6px 0; }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      max-width: 100%;
+      margin: 0;
+      padding: 0;
+      background: #fff;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, Tahoma, sans-serif;
+      font-size: 12px;
+      font-weight: 400;
+      line-height: 1.35;
+      color: #000;
+      margin: 0;
+      padding: 0;
+    }
+    .slip-container {
+      width: 65mm;
+      max-width: 65mm;
+      box-sizing: border-box;
+      margin: 0;
+      padding: 2px 2mm 10px 1mm;
+      overflow: hidden;
+    }
+    .center {
+      text-align: center;
+    }
+    .restaurant-name {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      margin-bottom: 2px;
+      text-transform: uppercase;
+    }
+    .tagline {
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 2px;
+    }
+    .sub {
+      font-size: 11px;
+      font-weight: 500;
+      color: #000;
+      margin-bottom: 2px;
+    }
+    .order-title {
+      margin: 4px 0 2px 0;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+    .table-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin-bottom: 2px;
+    }
+    .order-type-badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      margin: 2px 0;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .divider {
+      border-top: 1px dashed #000;
+      margin: 5px 0;
+    }
+    .dotted {
+      border-top: 1px dotted #444;
+      margin: 5px 0;
+    }
+    .meta-section {
+      text-align: left;
+      font-size: 11px;
+      line-height: 1.4;
+      padding: 2px 0;
+    }
+    .meta-line {
+      margin: 1.5px 0;
+      text-align: left;
+    }
+    .meta-line strong {
+      font-weight: 600;
+      color: #000;
+      margin-right: 4px;
+    }
+    .meta-line span {
+      font-weight: 500;
+      color: #000;
+    }
+    /* Items Table */
+    .table-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 3px 0;
+      font-size: 11px;
+      font-weight: 700;
+      border-bottom: 1px dotted #000;
+      margin-bottom: 3px;
+      text-transform: uppercase;
+    }
+    .item-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      padding: 2.5px 0;
+      font-size: 12px;
+      width: 100%;
+    }
+    .col-name {
+      flex: 1 1 auto;
+      text-align: left;
+      padding-right: 6px;
+      word-break: break-word;
+      font-weight: 400;
+      line-height: 1.3;
+    }
+    .col-qty {
+      width: 26px;
+      flex: 0 0 26px;
+      text-align: center;
+      font-weight: 600;
+    }
+    .col-price {
+      width: 62px;
+      flex: 0 0 62px;
+      text-align: right;
+      font-weight: 500;
+      color: #000;
+      white-space: nowrap;
+    }
+    /* Totals */
+    .total-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 2px 0;
+      font-size: 12px;
+      font-weight: 400;
+    }
+    .total-row span:last-child {
+      font-weight: 600;
+      text-align: right;
+      white-space: nowrap;
+    }
+    .total-row.grand {
+      font-size: 14px;
+      font-weight: 700;
+      border-top: 1px dashed #000;
+      border-bottom: 1px dashed #000;
+      padding: 3px 0;
+      margin: 4px 0;
+    }
+    .total-row.grand span:first-child {
+      font-weight: 700;
+    }
+    .total-row.grand span:last-child {
+      font-weight: 700;
+      font-size: 15px;
+    }
+    .footer {
+      margin-top: 10px;
+      font-size: 11px;
+      font-weight: 500;
+      color: #000;
+      line-height: 1.4;
+    }
+    .footer p {
+      color: #000;
+      font-weight: 500;
+    }
   </style>
 </head>
 <body>
+<div class="slip-container">
   <div class="center">
-    ${settings.show_logo ? `<img src="${BRAND_LOGO}" style="width: 50%; max-height: 90px; object-fit: contain; margin-top: 2px; margin-bottom: 4px;" />` : ''}
-    ${settings.show_name_top ? `<div style="font-size: 16px; font-weight: 900; letter-spacing: 0.5px;">${settings.restaurant_name || 'Saucy Bite'}</div>` : ''}
-    ${settings.show_tagline && settings.restaurant_tagline ? `<div style="font-size: 10px; font-weight: bold; text-transform: uppercase; margin-bottom: 2px;">${settings.restaurant_tagline}</div>` : ''}
+    ${settings.show_logo ? `<img src="${BRAND_LOGO}" style="width: 48%; max-height: 80px; object-fit: contain; margin: 0 auto 3px auto; display: block;" />` : ''}
+    ${settings.show_name_top ? `<div class="restaurant-name">${settings.restaurant_name || 'Saucy Bite'}</div>` : ''}
+    ${settings.show_tagline && settings.restaurant_tagline ? `<div class="tagline">${settings.restaurant_tagline}</div>` : ''}
     ${settings.show_opening_time && settings.opening_time ? `<p class="sub">Open: ${settings.opening_time}</p>` : ''}
     ${settings.show_address_top && settings.restaurant_address ? `<p class="sub">${settings.restaurant_address}</p>` : ''}
     
-    <div style="margin: 4px 0; font-size: 18px; font-weight: 900;">Order #1024</div>
-    <div style="font-size: 16px; font-weight: 900; margin-bottom: 2px;">Table: Table 01</div>
+    <div class="order-title">Order #1024</div>
+    <div class="table-title">Table: Table 01</div>
     <p class="sub">${now.toLocaleDateString()} ${now.toLocaleTimeString()}</p>
-    <div style="font-size: 12px; font-weight: bold; margin-top: 2px; margin-bottom: 2px; text-transform: uppercase;">Dine-In</div>
+    <div class="order-type-badge">DINE-IN</div>
   </div>
 
   <div class="divider"></div>
-  <div style="text-align: left; font-size: 11px;">
-    <p style="margin: 2px 0;"><strong>Customer:</strong> Ahmad Raza</p>
-    <p style="margin: 2px 0;"><strong>Phone:</strong> 0300-1234567</p>
+  <div class="meta-section">
+    <div class="meta-line"><strong>Customer:</strong> <span>Ahmad Raza</span></div>
+    <div class="meta-line"><strong>Phone:</strong> <span>0300-1234567</span></div>
+    <div class="meta-line"><strong>Order Taker:</strong> <span>uzair</span></div>
   </div>
 
   <div class="divider"></div>
-  <div class="row" style="font-weight:bold;">
-    <span class="item-name">Item</span>
-    <span class="item-qty">QTY</span>
-    <span class="item-price">Amount</span>
+  <div class="table-header">
+    <span class="col-name">Item</span>
+    <span class="col-qty">QTY</span>
+    <span class="col-price">Amount</span>
   </div>
-  <div class="divider"></div>
-  <div class="row"><span class="item-name">1. Special Pizza Large</span><span class="item-qty">1</span><span class="item-price">${CURRENCY}1400.00</span></div>
-  <div class="row"><span class="item-name">2. Zinger Burger</span><span class="item-qty">2</span><span class="item-price">${CURRENCY}760.00</span></div>
-  <div class="row"><span class="item-name">3. 1.5 Litre Drink</span><span class="item-qty">1</span><span class="item-price">${CURRENCY}220.00</span></div>
+  <div class="item-row"><span class="col-name">1. Special Pizza Large</span><span class="col-qty">1</span><span class="col-price">${CURRENCY}1400.00</span></div>
+  <div class="item-row"><span class="col-name">2. Zinger Burger</span><span class="col-qty">2</span><span class="col-price">${CURRENCY}760.00</span></div>
+  <div class="item-row"><span class="col-name">3. 1.5 Litre Drink</span><span class="col-qty">1</span><span class="col-price">${CURRENCY}220.00</span></div>
   <div class="divider"></div>
   <div class="total-row"><span>Total Items</span><span>4</span></div>
   <div class="total-row"><span>Subtotal</span><span>${CURRENCY}2380.00</span></div>
@@ -184,18 +351,19 @@ export default function PrintSlipSettings() {
   <div class="center footer">
     <p>Thank you for your order!</p>
     <p>Come back soon 🍕</p>
-    ${settings.show_name_bottom && settings.restaurant_name ? `<p style="margin-top: 4px; font-weight: bold;">${settings.restaurant_name}</p>` : ''}
+    ${settings.show_name_bottom && settings.restaurant_name ? `<p style="margin-top: 4px; font-weight: 700;">${settings.restaurant_name}</p>` : ''}
     ${settings.show_address_bottom && settings.restaurant_address ? `<p class="sub">${settings.restaurant_address}</p>` : ''}
     ${settings.show_contact_number && settings.restaurant_phone ? `<p class="sub">Tel: ${settings.restaurant_phone}</p>` : ''}
     ${settings.show_additional_contact && settings.additional_contact ? `<p class="sub">Mobile: ${settings.additional_contact}</p>` : ''}
     
     ${settings.show_company_website || settings.show_company_phone ? `
-      <div style="margin-top: 8px; padding-top: 4px; border-top: 1px dotted #888; font-size: 10px; color: #444;">
+      <div style="margin-top: 8px; padding-top: 4px; border-top: 1px dotted #000; font-size: 10px; color: #000; font-weight: 500;">
         ${settings.show_company_website && settings.company_website ? `<div>Powered by: ${settings.company_website}</div>` : ''}
         ${settings.show_company_phone && settings.company_phone ? `<div>Support: ${settings.company_phone}</div>` : ''}
       </div>
     ` : ''}
   </div>
+</div>
 </body>
 </html>`
 
@@ -776,109 +944,119 @@ export default function PrintSlipSettings() {
 
             {/* Paper Preview */}
             <div style={{
-              background: '#fafafa',
-              border: '1px dashed #cbd5e1',
+              background: '#fff',
+              border: '1px solid #e2e8f0',
               borderRadius: 8,
-              padding: '16px 14px',
-              fontFamily: 'Tahoma, Geneva, sans-serif',
+              padding: '14px 12px',
+              fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, Tahoma, sans-serif',
               fontSize: 12,
+              fontWeight: 400,
+              lineHeight: 1.35,
               color: '#000',
-              fontWeight: 'bold',
-              boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.03)'
+              boxShadow: '0 2px 8px rgba(0,0,0,0.06)'
             }}>
               {/* Header */}
               <div style={{ textAlign: 'center' }}>
                 {settings.show_logo && (
-                  <div style={{ marginBottom: 6 }}>
+                  <div style={{ marginBottom: 4 }}>
                     <img 
                       src={BRAND_LOGO} 
                       alt="Logo" 
-                      style={{ maxHeight: 70, maxWidth: '65%', objectFit: 'contain', margin: '0 auto', display: 'block' }} 
+                      style={{ maxHeight: 65, maxWidth: '50%', objectFit: 'contain', margin: '0 auto', display: 'block' }} 
                     />
                   </div>
                 )}
                 {settings.show_name_top && (
-                  <div style={{ fontSize: 16, fontWeight: 900, letterSpacing: 0.5, marginBottom: 2 }}>
+                  <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: 0.5, marginBottom: 2, textTransform: 'uppercase' }}>
                     {settings.restaurant_name || 'Saucy Bite'}
                   </div>
                 )}
                 {settings.show_tagline && settings.restaurant_tagline && (
-                  <div style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', marginBottom: 2 }}>
+                  <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 }}>
                     {settings.restaurant_tagline}
                   </div>
                 )}
                 {settings.show_opening_time && settings.opening_time && (
-                  <div style={{ fontSize: 11, marginBottom: 2 }}>Open: {settings.opening_time}</div>
+                  <div style={{ fontSize: 11, fontWeight: 400, color: '#000', fontWeight: 500, marginBottom: 2 }}>Open: {settings.opening_time}</div>
                 )}
                 {settings.show_address_top && settings.restaurant_address && (
-                  <div style={{ fontSize: 11, marginBottom: 4 }}>{settings.restaurant_address}</div>
+                  <div style={{ fontSize: 11, fontWeight: 400, color: '#000', fontWeight: 500, marginBottom: 4 }}>{settings.restaurant_address}</div>
                 )}
 
-                <div style={{ fontSize: 17, fontWeight: 900, margin: '6px 0 2px' }}>Order #1024</div>
-                <div style={{ fontSize: 15, fontWeight: 900, marginBottom: 2 }}>Table: Table 01</div>
-                <div style={{ fontSize: 11, marginBottom: 2 }}>21/11/2026 11:20 PM</div>
-                <div style={{ fontSize: 12, fontWeight: 900, textTransform: 'uppercase' }}>DINE-IN</div>
+                <div style={{ fontSize: 16, fontWeight: 700, margin: '6px 0 2px', letterSpacing: 0.5 }}>Order #1024</div>
+                <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 2 }}>Table: Table 01</div>
+                <div style={{ fontSize: 11, fontWeight: 400, color: '#000', fontWeight: 500, marginBottom: 2 }}>21/11/2026 11:20 PM</div>
+                <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5 }}>DINE-IN</div>
               </div>
 
               {/* Customer Info (Conditional Demo) */}
-              <div style={{ borderTop: '1px dashed #000', margin: '8px 0 6px' }} />
-              <div style={{ fontSize: 11, lineHeight: 1.4 }}>
-                <div>Customer: Ahmad Raza</div>
-                <div>Phone: 0300-1234567</div>
+              <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
+              <div style={{ fontSize: 11, lineHeight: 1.4, textAlign: 'left' }}>
+                <div style={{ margin: '1px 0' }}>
+                  <strong style={{ fontWeight: 600, color: '#000', marginRight: 4 }}>Customer:</strong>
+                  <span style={{ fontWeight: 400 }}>Ahmad Raza</span>
+                </div>
+                <div style={{ margin: '1px 0' }}>
+                  <strong style={{ fontWeight: 600, color: '#000', marginRight: 4 }}>Phone:</strong>
+                  <span style={{ fontWeight: 400 }}>0300-1234567</span>
+                </div>
+                <div style={{ margin: '1px 0' }}>
+                  <strong style={{ fontWeight: 600, color: '#000', marginRight: 4 }}>Order Taker:</strong>
+                  <span style={{ fontWeight: 400 }}>uzair</span>
+                </div>
               </div>
 
               {/* Items */}
-              <div style={{ borderTop: '1px dashed #000', margin: '8px 0 6px' }} />
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, paddingBottom: 4 }}>
-                <span style={{ flex: 2 }}>Item</span>
-                <span style={{ width: 30, textAlign: 'center' }}>QTY</span>
-                <span style={{ flex: 1.2, textAlign: 'right' }}>Amount</span>
+              <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, fontWeight: 700, padding: '2px 0', borderBottom: '1px dotted #000', textTransform: 'uppercase' }}>
+                <span style={{ flex: '1 1 auto' }}>Item</span>
+                <span style={{ width: 32, textAlign: 'center', flex: '0 0 32px' }}>QTY</span>
+                <span style={{ width: 68, textAlign: 'right', flex: '0 0 68px' }}>Amount</span>
               </div>
-              <div style={{ borderTop: '1px dashed #000', margin: '0 0 6px' }} />
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
-                <span style={{ flex: 2 }}>1. Special Pizza Large</span>
-                <span style={{ width: 30, textAlign: 'center' }}>1</span>
-                <span style={{ flex: 1.2, textAlign: 'right' }}>{CURRENCY}1400.00</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2.5px 0', fontSize: 12 }}>
+                <span style={{ flex: '1 1 auto', paddingRight: 6, fontWeight: 400 }}>1. Special Pizza Large</span>
+                <span style={{ width: 26, textAlign: 'center', flex: '0 0 26px', fontWeight: 600 }}>1</span>
+                <span style={{ width: 62, textAlign: 'right', flex: '0 0 62px', fontWeight: 500 }}>{CURRENCY}1400.00</span>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
-                <span style={{ flex: 2 }}>2. Zinger Burger</span>
-                <span style={{ width: 30, textAlign: 'center' }}>2</span>
-                <span style={{ flex: 1.2, textAlign: 'right' }}>{CURRENCY}760.00</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2.5px 0', fontSize: 12 }}>
+                <span style={{ flex: '1 1 auto', paddingRight: 6, fontWeight: 400 }}>2. Zinger Burger</span>
+                <span style={{ width: 26, textAlign: 'center', flex: '0 0 26px', fontWeight: 600 }}>2</span>
+                <span style={{ width: 62, textAlign: 'right', flex: '0 0 62px', fontWeight: 500 }}>{CURRENCY}760.00</span>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
-                <span style={{ flex: 2 }}>3. 1.5 Litre Drink</span>
-                <span style={{ width: 30, textAlign: 'center' }}>1</span>
-                <span style={{ flex: 1.2, textAlign: 'right' }}>{CURRENCY}220.00</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2.5px 0', fontSize: 12 }}>
+                <span style={{ flex: '1 1 auto', paddingRight: 6, fontWeight: 400 }}>3. 1.5 Litre Drink</span>
+                <span style={{ width: 26, textAlign: 'center', flex: '0 0 26px', fontWeight: 600 }}>1</span>
+                <span style={{ width: 62, textAlign: 'right', flex: '0 0 62px', fontWeight: 500 }}>{CURRENCY}220.00</span>
               </div>
 
               {/* Totals */}
               <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
-                <span>Total Items</span><span>4</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0', fontSize: 12, fontWeight: 400 }}>
+                <span>Total Items</span><span style={{ fontWeight: 600 }}>4</span>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
-                <span>Subtotal</span><span>{CURRENCY}2380.00</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0', fontSize: 12, fontWeight: 400 }}>
+                <span>Subtotal</span><span style={{ fontWeight: 600 }}>{CURRENCY}2380.00</span>
               </div>
               <div style={{
-                display: 'flex', justifyContent: 'space-between',
-                fontSize: 16, fontWeight: 900,
-                borderTop: '2px solid #000', borderBottom: '2px solid #000',
-                padding: '4px 0', margin: '6px 0'
+                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                fontSize: 15, fontWeight: 700,
+                borderTop: '1px solid #000', borderBottom: '1px dotted #000',
+                padding: '4px 0', margin: '4px 0'
               }}>
-                <span>TOTAL</span><span>{CURRENCY}2380.00</span>
+                <span>TOTAL</span><span style={{ fontWeight: 700, fontSize: 15 }}>{CURRENCY}2380.00</span>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
-                <span>Payment</span><span>Cash</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0', fontSize: 12, fontWeight: 400 }}>
+                <span>Payment</span><span style={{ fontWeight: 600 }}>Cash</span>
               </div>
 
               {/* Footer */}
-              <div style={{ borderTop: '1px dotted #000', margin: '8px 0 6px' }} />
-              <div style={{ textAlign: 'center', fontSize: 11, lineHeight: 1.4 }}>
+              <div style={{ borderTop: '1px dotted #444', margin: '8px 0 6px' }} />
+              <div style={{ textAlign: 'center', fontSize: 11, fontWeight: 400, color: '#000', fontWeight: 500, lineHeight: 1.4 }}>
                 <div>Thank you for your order!</div>
                 <div>Come back soon 🍕</div>
 
                 {settings.show_name_bottom && settings.restaurant_name && (
-                  <div style={{ marginTop: 4, fontWeight: 900 }}>{settings.restaurant_name}</div>
+                  <div style={{ marginTop: 4, fontWeight: 700, color: '#000' }}>{settings.restaurant_name}</div>
                 )}
                 {settings.show_address_bottom && settings.restaurant_address && (
                   <div>{settings.restaurant_address}</div>
@@ -891,7 +1069,7 @@ export default function PrintSlipSettings() {
                 )}
 
                 {(settings.show_company_website || settings.show_company_phone) && (
-                  <div style={{ marginTop: 8, paddingTop: 4, borderTop: '1px dotted #666', fontSize: 10 }}>
+                  <div style={{ marginTop: 8, paddingTop: 4, borderTop: '1px dotted #888', fontSize: 10, color: '#555' }}>
                     {settings.show_company_website && settings.company_website && (
                       <div>Powered by: {settings.company_website}</div>
                     )}

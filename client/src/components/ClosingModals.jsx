@@ -11,39 +11,144 @@ const doPrint = (title, dataLines) => {
   <meta charset="UTF-8"/>
   <title>${title}</title>
   <style>
-    @page { size: 80mm auto; margin: 0; }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-weight: bold; }
-    body {
-      width: 100%;
-      font-family: Tahoma, Geneva, sans-serif;
-      font-size: 12px;
-      color: #000;
-      background: #fff;
-      padding: 2px 10px 6px 15px;
+    @page {
+      size: 80mm auto;
+      margin: 0;
     }
-    .center { text-align: center; }
-    .sub { font-size: 11px; color: #000; margin-bottom: 2px; }
-    .divider { border-top: 1px dashed #000; margin: 6px 0; }
-    .row { display: flex; justify-content: space-between; padding: 2px 0; font-size: 12px; }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      max-width: 100%;
+      margin: 0;
+      padding: 0;
+      background: #fff;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, Tahoma, sans-serif;
+      font-size: 12px;
+      font-weight: 400;
+      line-height: 1.35;
+      color: #000;
+      margin: 0;
+      padding: 0;
+    }
+    .slip-container {
+      width: 65mm;
+      max-width: 65mm;
+      box-sizing: border-box;
+      margin: 0;
+      padding: 2px 2mm 10px 1mm;
+      overflow: hidden;
+    }
+    .center {
+      text-align: center;
+    }
+    .brand-title {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      margin-bottom: 2px;
+    }
+    .slip-title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      margin: 3px 0 2px 0;
+    }
+    .sub {
+      font-size: 11px;
+      font-weight: 500;
+      color: #000;
+      margin-bottom: 2px;
+    }
+    .divider {
+      border-top: 1px dashed #000;
+      margin: 5px 0;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      padding: 2.5px 0;
+      font-size: 12px;
+      width: 100%;
+    }
+    .row .lbl {
+      font-weight: 400;
+      color: #222;
+      text-align: left;
+      flex: 1 1 auto;
+      padding-right: 4px;
+    }
+    .row .val {
+      font-weight: 600;
+      color: #000;
+      text-align: right;
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    .row.highlight {
+      font-size: 13px;
+      border-top: 1px dashed #000;
+      border-bottom: 1px dashed #000;
+      padding: 4px 0;
+      margin: 4px 0;
+    }
+    .row.highlight .lbl {
+      font-weight: 700;
+      color: #000;
+    }
+    .row.highlight .val {
+      font-weight: 700;
+      font-size: 13px;
+      color: #000;
+    }
+    .footer {
+      margin-top: 8px;
+      font-size: 11px;
+      font-weight: 500;
+      color: #000;
+    }
+    .footer p {
+      color: #000;
+      font-weight: 500;
+    }
   </style>
 </head>
 <body>
+<div class="slip-container">
   <div class="center">
-    <img src="${logo}" style="width: 50%; max-height: 100px; object-fit: contain; margin-top: 1px; margin-bottom: 2px;" />
-    <div style="margin: 4px 0; font-size: 16px; font-weight: 900;">${title}</div>
-    <p class="sub">${new Date().toLocaleString()}</p>
+    <img src="${logo}" style="width: 48%; max-height: 80px; object-fit: contain; margin: 0 auto 3px auto; display: block;" />
+    <div class="brand-title">${BRAND_NAME}</div>
+    <div class="slip-title">${title}</div>
+    <p class="sub">${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString()}</p>
   </div>
   <div class="divider"></div>
-  ${dataLines.map(line => `
-    <div class="row">
-      <span>${line.label}</span>
-      <span>${line.value}</span>
-    </div>
-  `).join('')}
+  ${dataLines.map(line => {
+    const isHighlight = line.label.toLowerCase().includes('total sale');
+    return `
+      <div class="row ${isHighlight ? 'highlight' : ''}">
+        <span class="lbl">${line.label}</span>
+        <span class="val">${line.value}</span>
+      </div>
+    `;
+  }).join('')}
   <div class="divider"></div>
-  <div class="center" style="margin-top: 10px;">
-    <p class="sub">Thank You! <span style="text-transform: capitalize; margin-left: 5px;">${dataLines.find(l => l.label === 'Operator' || l.label === 'Closed By')?.value || ''}</span></p>
+  <div class="center footer">
+    <p>Thank You!</p>
+    ${dataLines.find(l => l.label === 'Operator' || l.label === 'Closed By')?.value ? `
+      <p style="margin-top: 2px;">Closed by: <span style="text-transform: capitalize; font-weight: 600;">${dataLines.find(l => l.label === 'Operator' || l.label === 'Closed By').value}</span></p>
+    ` : ''}
   </div>
+</div>
 </body>
 </html>`;
 
