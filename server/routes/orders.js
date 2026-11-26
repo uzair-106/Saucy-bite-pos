@@ -3,6 +3,18 @@ const router = express.Router();
 const pool = require('../db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
 
+// Trigger near-instant background push when Quick sync mode is active
+router.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 400) {
+        try { require('../services/syncService').notifyOrderMutation(); } catch (_) {}
+      }
+    });
+  }
+  next();
+});
+
 // Helper to deduct stock based on recipe (FIFO) and stock deduction policies
 async function deductStock(orderId, client) {
   // 1. Prevent duplicate stock deductions for the same order

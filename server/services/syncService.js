@@ -55,15 +55,17 @@ const PULL_TABLES = [
 class SyncService {
   constructor() {
     this.config = {
-      schedule: 'on_connect', // 'on_connect' | 'hourly' | 'daily' | 'weekly' | 'manual'
+      schedule: 'on_connect', // 'quick' | 'on_connect' | 'hourly' | 'daily' | 'weekly' | 'manual'
       paused: false,
       lastSyncAt: null,
+      lastOrderPullAt: null,
       lastStatus: 'idle',
       lastError: null,
       lastSyncedCount: 0
     };
     this.logs = [];
     this.timer = null;
+    this.quickPushTimer = null;
     this.isSyncing = false;
     this.initialized = false;
   }
@@ -132,12 +134,27 @@ class SyncService {
     return this.config;
   }
 
+  notifyOrderMutation() {
+    if (this.config.paused || this.config.schedule !== 'quick') return;
+    if (this.quickPushTimer) clearTimeout(this.quickPushTimer);
+    this.quickPushTimer = setTimeout(() => {
+      this.runQuickOrderSync({ reason: 'order-mutation' }).catch(() => {});
+    }, 400);
+  }
+
   applySchedule() {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
     }
     if (this.config.paused) return;
+
+    if (this.config.schedule === 'quick') {
+      this.timer = setInterval(() => {
+        this.runQuickOrderSync({ reason: 'scheduled:quick' }).catch(() => {});
+      }, 10 * 1000);
+      return;
+    }
 
     const intervals = {
       on_connect: 2 * 60 * 1000, // poll connectivity every 2 min
@@ -150,6 +167,142 @@ class SyncService {
       this.timer = setInterval(() => {
         this.runSync({ reason: `scheduled:${this.config.schedule}` }).catch(() => {});
       }, ms);
+    }
+  }
+
+  async _pushTableRows(cloudPool, tbl, limit = 200) {
+    const [localExists, cloudExists] = await Promise.all([
+      pool.query(`SELECT to_regclass($1) AS oid`, [`public.${tbl}`]),
+      cloudPool.query(`SELECT to_regclass($1) AS oid`, [`public.${tbl}`])
+    ]);
+    if (!localExists.rows[0]?.oid || !cloudExists.rows[0]?.oid) return 0;
+
+    const cloudColsRes = await cloudPool.query(
+      `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+      [tbl]
+    );
+    const cloudColSet = new Set(cloudColsRes.rows.map(r => r.column_name));
+
+    const unsynced = await pool.query(
+      `SELECT * FROM ${tbl}
+       WHERE synced_at IS NULL OR updated_at > synced_at
+       ORDER BY id ASC
+       LIMIT $1`,
+      [limit]
+    );
+
+    let count = 0;
+    for (const row of unsynced.rows) {
+      const cols = Object.keys(row).filter(c => c !== 'synced_at' && cloudColSet.has(c));
+      if (!cols.includes('id')) continue;
+      const placeholders = cols.map((_, idx) => `$${idx + 1}`).join(', ');
+      const updates = cols
+        .filter(c => c !== 'id')
+        .map(c => `${c} = EXCLUDED.${c}`)
+        .join(', ');
+      const values = cols.map(c => row[c]);
+      try {
+        await cloudPool.query(
+          `INSERT INTO ${tbl} (${cols.join(', ')})
+           VALUES (${placeholders})
+           ON CONFLICT (id) DO UPDATE SET ${updates || 'id = EXCLUDED.id'}`,
+          values
+        );
+        await pool.query(`UPDATE ${tbl} SET synced_at = NOW() WHERE id = $1`, [row.id]);
+        await pool.query('DELETE FROM sync_queue WHERE table_name = $1 AND record_id = $2', [tbl, row.id]).catch(() => {});
+        count++;
+      } catch (rowErr) {
+        await pool.query(
+          `INSERT INTO sync_queue (table_name, record_id, action, retry_count, last_error)
+           VALUES ($1, $2, 'UPSERT', 1, $3)
+           ON CONFLICT (table_name, record_id)
+           DO UPDATE SET retry_count = sync_queue.retry_count + 1, last_error = EXCLUDED.last_error`,
+          [tbl, row.id, rowErr.message]
+        ).catch(() => {});
+      }
+    }
+    return count;
+  }
+
+  async _pullRecentOrders(cloudPool) {
+    let pulled = 0;
+    const since = this.config.lastOrderPullAt
+      ? new Date(new Date(this.config.lastOrderPullAt).getTime() - 60000).toISOString()
+      : new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+
+    for (const tbl of ['orders', 'order_items', 'transactions']) {
+      const [localColsRes, cloudColsRes] = await Promise.all([
+        pool.query(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`, [tbl]),
+        cloudPool.query(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`, [tbl])
+      ]);
+      const localSet = new Set(localColsRes.rows.map(r => r.column_name));
+      const cloudCols = cloudColsRes.rows.map(r => r.column_name);
+      const sharedCols = cloudCols.filter(c => localSet.has(c) && c !== 'synced_at');
+      if (!sharedCols.includes('id')) continue;
+
+      const hasUpdatedAt = cloudCols.includes('updated_at');
+      const hasCreatedAt = cloudCols.includes('created_at');
+      const timeCol = hasUpdatedAt ? 'updated_at' : (hasCreatedAt ? 'created_at' : null);
+
+      const q = timeCol
+        ? `SELECT ${sharedCols.join(', ')} FROM ${tbl} WHERE ${timeCol} >= $1 ORDER BY id DESC LIMIT 100`
+        : `SELECT ${sharedCols.join(', ')} FROM ${tbl} ORDER BY id DESC LIMIT 100`;
+      const cloudRows = timeCol ? await cloudPool.query(q, [since]) : await cloudPool.query(q);
+      const hasLocalUpdated = localSet.has('updated_at');
+      const hasLocalSynced = localSet.has('synced_at');
+
+      for (const row of cloudRows.rows) {
+        const placeholders = sharedCols.map((_, idx) => `$${idx + 1}`).join(', ');
+        const updates = sharedCols.filter(c => c !== 'id').map(c => `${c} = EXCLUDED.${c}`).join(', ');
+        const whereGuard = hasLocalUpdated && sharedCols.includes('updated_at')
+          ? ` WHERE ${tbl}.updated_at IS NULL OR EXCLUDED.updated_at >= ${tbl}.updated_at`
+          : '';
+        await pool.query(
+          `INSERT INTO ${tbl} (${sharedCols.join(', ')}${hasLocalSynced ? ', synced_at' : ''})
+           VALUES (${placeholders}${hasLocalSynced ? ', NOW()' : ''})
+           ON CONFLICT (id) DO UPDATE SET ${updates || 'id = EXCLUDED.id'}${hasLocalSynced ? ', synced_at = NOW()' : ''}${whereGuard}`,
+          sharedCols.map(c => row[c])
+        ).catch(() => {});
+        pulled++;
+      }
+
+      await pool.query(
+        `SELECT setval(pg_get_serial_sequence($1, 'id'), COALESCE((SELECT MAX(id) FROM ${tbl}), 1), true)`,
+        [tbl]
+      ).catch(() => {});
+    }
+
+    this.config.lastOrderPullAt = new Date().toISOString();
+    return pulled;
+  }
+
+  async runQuickOrderSync({ reason = 'quick' } = {}) {
+    if (this.config.paused || this.isSyncing) return { skipped: true };
+    const cloudPool = pool.getCloudPool();
+    if (!cloudPool) return { skipped: true, error: 'Cloud PostgreSQL URL not configured.' };
+
+    this.isSyncing = true;
+    try {
+      await cloudPool.query('SELECT 1');
+      let pushed = 0;
+      for (const tbl of ['orders', 'order_items', 'transactions']) {
+        pushed += await this._pushTableRows(cloudPool, tbl, 100);
+      }
+      const pulled = await this._pullRecentOrders(cloudPool);
+      if (pushed > 0 || pulled > 0) {
+        this.config.lastSyncAt = new Date().toISOString();
+        this.config.lastStatus = 'success';
+        this.config.lastError = null;
+        this.config.lastSyncedCount = pushed + pulled;
+        this.addLog('info', `Quick order sync (${reason}): pushed ${pushed}, pulled ${pulled}.`);
+      }
+      return { success: true, pushed, pulled };
+    } catch (err) {
+      this.config.lastStatus = 'error';
+      this.config.lastError = err.message;
+      return { success: false, error: err.message };
+    } finally {
+      this.isSyncing = false;
     }
   }
 
@@ -181,51 +334,11 @@ class SyncService {
       });
 
       for (const tbl of SYNC_TABLES) {
-        // Safely skip tables that don't exist in local or cloud
-        const [localExists, cloudExists] = await Promise.all([
-          pool.query(`SELECT to_regclass($1) AS oid`, [`public.${tbl}`]),
-          cloudPool.query(`SELECT to_regclass($1) AS oid`, [`public.${tbl}`])
-        ]);
-        if (!localExists.rows[0]?.oid || !cloudExists.rows[0]?.oid) continue;
-
-        // Fetch rows modified since last sync (or never synced)
-        const unsynced = await pool.query(
-          `SELECT * FROM ${tbl}
-           WHERE synced_at IS NULL OR updated_at > synced_at
-           ORDER BY id ASC
-           LIMIT 200`
-        );
-
-        for (const row of unsynced.rows) {
-          const cols = Object.keys(row).filter(c => c !== 'synced_at');
-          const placeholders = cols.map((_, idx) => `$${idx + 1}`).join(', ');
-          const updates = cols
-            .filter(c => c !== 'id')
-            .map(c => `${c} = EXCLUDED.${c}`)
-            .join(', ');
-
-          const values = cols.map(c => row[c]);
-          try {
-            await cloudPool.query(
-              `INSERT INTO ${tbl} (${cols.join(', ')})
-               VALUES (${placeholders})
-               ON CONFLICT (id) DO UPDATE SET ${updates || 'id = EXCLUDED.id'}`,
-              values
-            );
-            await pool.query(`UPDATE ${tbl} SET synced_at = NOW() WHERE id = $1`, [row.id]);
-            await pool.query('DELETE FROM sync_queue WHERE table_name = $1 AND record_id = $2', [tbl, row.id]).catch(() => {});
-            syncedCount++;
-          } catch (rowErr) {
-            await pool.query(
-              `INSERT INTO sync_queue (table_name, record_id, action, retry_count, last_error)
-               VALUES ($1, $2, 'UPSERT', 1, $3)
-               ON CONFLICT (table_name, record_id)
-               DO UPDATE SET retry_count = sync_queue.retry_count + 1, last_error = EXCLUDED.last_error`,
-              [tbl, row.id, rowErr.message]
-            ).catch(() => {});
-          }
-        }
+        syncedCount += await this._pushTableRows(cloudPool, tbl, 200);
       }
+
+      // Also pull recent website orders into Local PostgreSQL
+      syncedCount += await this._pullRecentOrders(cloudPool).catch(() => 0);
 
       this.config.lastSyncAt = new Date().toISOString();
       this.config.lastStatus = 'success';

@@ -146,9 +146,37 @@ function setupPrinterIPC() {
   });
 }
 
+function formatUpdaterError(err) {
+  const msg = String(err?.message || err || 'Unknown updater error');
+  if (/404|Cannot find latest\.yml|No published versions/i.test(msg)) {
+    return 'No GitHub Release found yet (publish a v* release with latest.yml, or set GH_TOKEN if repo is private).';
+  }
+  if (/ERR_INTERNET_DISCONNECTED|ENOTFOUND|ETIMEDOUT|ECONNREFUSED|net::ERR_/i.test(msg)) {
+    return 'Cannot reach GitHub Releases while offline.';
+  }
+  if (/401|403|Bad credentials/i.test(msg)) {
+    return 'GitHub authentication failed (check GH_TOKEN for private repo).';
+  }
+  return msg.split('\n')[0].slice(0, 180);
+}
+
 function setupUpdater() {
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
+
+  // Ensure GitHub Releases feed works cleanly (including unpacked/private repo with GH_TOKEN)
+  const updateYml = path.join(process.resourcesPath || '', 'app-update.yml');
+  const ghToken = process.env.GH_TOKEN || '';
+  if (!fs.existsSync(updateYml) || ghToken) {
+    try {
+      autoUpdater.setFeedURL({
+        provider: 'github',
+        owner: 'uzair-106',
+        repo: 'Saucy-bite-pos',
+        ...(ghToken ? { private: true, token: ghToken } : {})
+      });
+    } catch (_) {}
+  }
 
   const sendStatus = (payload) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -161,14 +189,16 @@ function setupUpdater() {
   autoUpdater.on('update-not-available', (info) => sendStatus({ state: 'up-to-date', version: info.version }));
   autoUpdater.on('download-progress', (prog) => sendStatus({ state: 'downloading', percent: Math.round(prog.percent || 0) }));
   autoUpdater.on('update-downloaded', (info) => sendStatus({ state: 'downloaded', version: info.version }));
-  autoUpdater.on('error', (err) => sendStatus({ state: 'error', error: err.message }));
+  autoUpdater.on('error', (err) => sendStatus({ state: 'error', error: formatUpdaterError(err) }));
 
   ipcMain.handle('updater:check', async () => {
     try {
       const res = await autoUpdater.checkForUpdates();
       return { success: true, updateInfo: res?.updateInfo || null };
     } catch (err) {
-      return { success: false, error: err.message };
+      const friendly = formatUpdaterError(err);
+      sendStatus({ state: 'error', error: friendly });
+      return { success: false, error: friendly };
     }
   });
 
@@ -177,7 +207,9 @@ function setupUpdater() {
       await autoUpdater.downloadUpdate();
       return { success: true };
     } catch (err) {
-      return { success: false, error: err.message };
+      const friendly = formatUpdaterError(err);
+      sendStatus({ state: 'error', error: friendly });
+      return { success: false, error: friendly };
     }
   });
 

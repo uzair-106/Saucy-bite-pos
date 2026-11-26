@@ -79,6 +79,12 @@ if ((Test-Path $ServerNodeModulesSrc) -and -not (Test-Path (Join-Path $ServerNod
   Copy-Item -Path $ServerNodeModulesSrc -Destination $ServerNodeModulesDst -Recurse -Force
 }
 
+# Ensure app-update.yml exists for electron-updater GitHub Releases
+$AppUpdateYml = Join-Path $AppFilesDir "resources\app-update.yml"
+if (-not (Test-Path $AppUpdateYml)) {
+  Set-Content -Path $AppUpdateYml -Value "provider: github`nowner: uzair-106`nrepo: Saucy-bite-pos`nupdaterCacheDirName: saucy-bite-pos-updater" -Encoding UTF8
+}
+
 # 5. Populate /configuration (.env seed + template + manual helper)
 $EnvTemplate = @"
 # Saucy Bite POS & ERP - Desktop Configuration

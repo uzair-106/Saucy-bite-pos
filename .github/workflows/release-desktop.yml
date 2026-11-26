@@ -1,0 +1,56 @@
+name: Build and Release Desktop POS
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install root, client, and server dependencies
+        run: |
+          npm install
+          npm install --prefix client
+          npm install --prefix server
+
+      - name: Build React client
+        run: npm run build:client
+
+      - name: Build Windows Installer & Update Metadata (latest.yml + blockmap)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --publish always
+
+      - name: Build Windows Installer (Artifact Only on Branch Push)
+        if: "!startsWith(github.ref, 'refs/tags/v') && github.event_name != 'release'"
+        run: npx electron-builder --win --publish never
+
+      - name: Upload Installer & Update Metadata Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: saucy-bite-pos-windows
+          path: |
+            dist-electron/*.exe
+            dist-electron/*.blockmap
+            dist-electron/latest.yml
+          if-no-files-found: warn

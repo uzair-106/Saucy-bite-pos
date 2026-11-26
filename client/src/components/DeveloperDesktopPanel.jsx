@@ -205,6 +205,7 @@ export default function DeveloperDesktopPanel() {
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <span style={{ fontSize: 12, fontWeight: 600 }}>Schedule:</span>
           {[
+            { id: 'quick', label: 'Quick (Instant / 10s)' },
             { id: 'on_connect', label: 'On Internet Connect' },
             { id: 'hourly', label: 'Hourly' },
             { id: 'daily', label: 'Daily' },
