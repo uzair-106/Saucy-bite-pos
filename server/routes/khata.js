@@ -5,6 +5,16 @@ const { authenticateToken, isAdmin } = require('../middleware/auth');
 
 router.use(authenticateToken);
 
+// Ensure idempotency_key column exists on khata_transactions for duplicate-payment protection
+(async () => {
+  try {
+    await pool.query(`ALTER TABLE khata_transactions ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(100)`);
+    await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_khata_trans_idempotency ON khata_transactions(idempotency_key) WHERE idempotency_key IS NOT NULL`);
+  } catch (err) {
+    console.warn('Khata idempotency column check warning:', err.message);
+  }
+})();
+
 // ==========================================
 // 1. KHATA CUSTOMERS CRUD
 // ==========================================
@@ -175,8 +185,33 @@ router.put('/customers/:id', async (req, res) => {
 });
 
 // ==========================================
-// 2. KHATA TRANSACTIONS & PAYMENTS
+// 2. KHATA TRANSACTIONS, ORDERS & PAYMENTS
 // ==========================================
+
+// GET order history for a specific customer
+router.get('/customers/:id/orders', async (req, res) => {
+  const { id } = req.params;
+  try {
+    const query = `
+      SELECT o.id, o.slip_number, o.order_type, o.table_number, o.customer_name,
+             o.subtotal, o.discount, o.grand_total, o.status, o.khata_customer_id,
+             o.order_taker, o.created_at, o.discount_details,
+             (SELECT COALESCE(SUM(oi.qty), 0) FROM order_items oi WHERE oi.order_id = o.id) as total_items_qty
+      FROM orders o
+      WHERE o.khata_customer_id = $1
+         OR o.id IN (
+           SELECT DISTINCT order_id FROM khata_transactions
+           WHERE customer_id = $1 AND order_id IS NOT NULL
+         )
+      ORDER BY o.created_at DESC, o.id DESC
+    `;
+    const result = await pool.query(query, [id]);
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Error fetching customer order history:', err);
+    res.status(500).json({ error: 'Failed to fetch customer order history: ' + err.message });
+  }
+});
 
 // GET transactions for a specific customer
 router.get('/customers/:id/transactions', async (req, res) => {
@@ -193,11 +228,12 @@ router.get('/customers/:id/transactions', async (req, res) => {
 
   try {
     const query = `
-      SELECT t.*, o.slip_number, o.grand_total as order_total, o.created_at as order_date
+      SELECT t.*, o.slip_number, o.grand_total as order_total, o.created_at as order_date,
+             o.status as order_status
       FROM khata_transactions t
       LEFT JOIN orders o ON t.order_id = o.id
       WHERE ${whereClauses.join(' AND ')}
-      ORDER BY t.created_at DESC
+      ORDER BY t.created_at DESC, t.id DESC
     `;
     const result = await pool.query(query, params);
     res.json(result.rows);
@@ -206,20 +242,38 @@ router.get('/customers/:id/transactions', async (req, res) => {
   }
 });
 
-// POST add payment against customer Khata account
+// POST add payment against customer Khata account (DEBIT transaction)
 router.post('/customers/:id/payment', async (req, res) => {
   const { id } = req.params;
-  const { amount, payment_method = 'Cash', notes, date } = req.body;
+  const { amount, payment_method = 'Cash', notes, date, idempotency_key } = req.body;
 
   if (!amount || isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) {
     return res.status(400).json({ error: 'Please enter a valid payment amount greater than 0.' });
   }
 
-  const payAmount = parseFloat(amount);
+  const payAmount = parseFloat(parseFloat(amount).toFixed(2));
   const client = await pool.connect();
 
   try {
     await client.query('BEGIN');
+
+    // Idempotency guard against repeated clicks / network retries
+    if (idempotency_key) {
+      const existing = await client.query(
+        'SELECT * FROM khata_transactions WHERE idempotency_key = $1',
+        [idempotency_key]
+      );
+      if (existing.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(200).json({
+          success: true,
+          duplicate: true,
+          message: 'Payment already recorded.',
+          transaction: existing.rows[0],
+          newBalance: parseFloat(existing.rows[0].balance_after)
+        });
+      }
+    }
 
     // 1. Lock customer row for balance update
     const custRes = await client.query('SELECT * FROM khata_customers WHERE id = $1 FOR UPDATE', [id]);
@@ -228,25 +282,39 @@ router.post('/customers/:id/payment', async (req, res) => {
       return res.status(404).json({ error: 'Customer not found' });
     }
     const customer = custRes.rows[0];
-    const currentBalance = parseFloat(customer.balance) || 0;
-    const newBalance = currentBalance - payAmount;
-    const newTotalPaid = (parseFloat(customer.total_paid) || 0) + payAmount;
+    const currentBalance = parseFloat((parseFloat(customer.balance) || 0).toFixed(2));
 
-    // 2. Insert payment transaction
+    if (currentBalance <= 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Customer has no outstanding balance to settle.' });
+    }
+
+    if (Math.round(payAmount * 100) > Math.round(currentBalance * 100)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: `Payment amount (Rs ${payAmount.toFixed(2)}) cannot exceed the current outstanding balance (Rs ${currentBalance.toFixed(2)}).`
+      });
+    }
+
+    const newBalance = Math.max(0, parseFloat((currentBalance - payAmount).toFixed(2)));
+    const newTotalPaid = parseFloat(((parseFloat(customer.total_paid) || 0) + payAmount).toFixed(2));
+
+    // 2. Insert DEBIT transaction
     const transRes = await client.query(`
       INSERT INTO khata_transactions (
-        customer_id, type, amount, balance_after, payment_method, notes, recorded_by, created_at
+        customer_id, type, amount, balance_after, payment_method, notes, recorded_by, created_at, idempotency_key
       )
-      VALUES ($1, 'Payment', $2, $3, $4, $5, $6, COALESCE($7::timestamptz, NOW()))
+      VALUES ($1, 'Debit', $2, $3, $4, $5, $6, COALESCE($7::timestamptz, NOW()), $8)
       RETURNING *
     `, [
       id,
       payAmount,
       newBalance,
       payment_method || 'Cash',
-      notes || 'Khata Payment Received',
+      notes && notes.trim() ? notes.trim() : 'Payment Received',
       req.user?.username || 'Staff',
-      date ? `${date}T12:00:00Z` : null
+      date ? `${date}T12:00:00Z` : null,
+      idempotency_key || null
     ]);
 
     // 3. Update customer balance
@@ -269,6 +337,91 @@ router.post('/customers/:id/payment', async (req, res) => {
     await client.query('ROLLBACK');
     console.error('Error recording khata payment:', err);
     res.status(500).json({ error: 'Failed to record payment: ' + err.message });
+  } finally {
+    client.release();
+  }
+});
+
+// POST clear full outstanding dues for a Khata customer (DEBIT transaction)
+router.post('/customers/:id/clear-dues', async (req, res) => {
+  const { id } = req.params;
+  const { payment_method = 'Cash', notes, idempotency_key } = req.body;
+
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    if (idempotency_key) {
+      const existing = await client.query(
+        'SELECT * FROM khata_transactions WHERE idempotency_key = $1',
+        [idempotency_key]
+      );
+      if (existing.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(200).json({
+          success: true,
+          duplicate: true,
+          message: 'Dues already cleared.',
+          transaction: existing.rows[0],
+          newBalance: parseFloat(existing.rows[0].balance_after)
+        });
+      }
+    }
+
+    const custRes = await client.query('SELECT * FROM khata_customers WHERE id = $1 FOR UPDATE', [id]);
+    if (custRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Customer not found' });
+    }
+
+    const customer = custRes.rows[0];
+    const currentBalance = parseFloat((parseFloat(customer.balance) || 0).toFixed(2));
+
+    if (currentBalance <= 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Customer outstanding balance is already zero.' });
+    }
+
+    const payAmount = currentBalance;
+    const newTotalPaid = parseFloat(((parseFloat(customer.total_paid) || 0) + payAmount).toFixed(2));
+
+    const transNotes = notes && notes.trim() ? `Clear Dues - ${notes.trim()}` : 'Clear Dues';
+
+    const transRes = await client.query(`
+      INSERT INTO khata_transactions (
+        customer_id, type, amount, balance_after, payment_method, notes, recorded_by, created_at, idempotency_key
+      )
+      VALUES ($1, 'Debit', $2, 0, $3, $4, $5, NOW(), $6)
+      RETURNING *
+    `, [
+      id,
+      payAmount,
+      payment_method || 'Cash',
+      transNotes,
+      req.user?.username || 'Staff',
+      idempotency_key || null
+    ]);
+
+    await client.query(`
+      UPDATE khata_customers
+      SET balance = 0,
+          total_paid = $1,
+          updated_at = NOW()
+      WHERE id = $2
+    `, [newTotalPaid, id]);
+
+    await client.query('COMMIT');
+    res.status(201).json({
+      success: true,
+      message: `Dues of Rs ${payAmount.toFixed(2)} cleared! Balance is now Rs 0.`,
+      transaction: transRes.rows[0],
+      newBalance: 0
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Error clearing khata dues:', err);
+    res.status(500).json({ error: 'Failed to clear dues: ' + err.message });
   } finally {
     client.release();
   }
@@ -310,8 +463,8 @@ router.post('/transactions/:id/reverse', isAdmin, async (req, res) => {
       // Reversing a credit reduces credit and balance
       newTotalCredit -= amt;
       newBalance -= amt;
-    } else if (trans.type === 'Payment') {
-      // Reversing a payment reduces paid and increases balance
+    } else if (trans.type === 'Payment' || trans.type === 'Debit') {
+      // Reversing a payment/debit reduces paid and increases balance
       newTotalPaid -= amt;
       newBalance += amt;
     }

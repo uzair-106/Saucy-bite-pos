@@ -3,12 +3,14 @@ import {
   BookOpen, Plus, Search, Edit2, Trash2, CheckCircle2, 
   X, Filter, Phone, MapPin, Tag, ArrowRight, Printer, 
   DollarSign, Clock, Shield, Check, Copy, Users, Layers,
-  ChevronRight, Calendar, AlertTriangle, FileSpreadsheet
+  ChevronRight, Calendar, AlertTriangle, FileSpreadsheet,
+  Wallet
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import axios from '../api'
 import { useAuth } from '../contexts/AuthContext'
 import { CURRENCY } from '../config'
+import OrderDetailModal from '../components/OrderDetailModal'
 
 export default function Khata() {
   const { user } = useAuth()
@@ -21,6 +23,8 @@ export default function Khata() {
   const [transactions, setTransactions] = useState([])
   const [customDiscounts, setCustomDiscounts] = useState([])
   const [dateFilter, setDateFilter] = useState({ from: '', to: '' })
+  const [selectedOrderForModal, setSelectedOrderForModal] = useState(null)
+  const [loadingOrderModal, setLoadingOrderModal] = useState(false)
 
   // Lists
   const [customers, setCustomers] = useState([])
@@ -44,6 +48,14 @@ export default function Khata() {
   const [paymentForm, setPaymentForm] = useState({
     amount: '', payment_method: 'Cash', notes: '', date: new Date().toISOString().slice(0, 10)
   })
+  const [submittingPayment, setSubmittingPayment] = useState(false)
+  const [paymentIdempotencyKey, setPaymentIdempotencyKey] = useState('')
+
+  // Clear Dues Modal
+  const [isClearDuesModalOpen, setIsClearDuesModalOpen] = useState(false)
+  const [clearDuesForm, setClearDuesForm] = useState({ payment_method: 'Cash', notes: '' })
+  const [submittingClearDues, setSubmittingClearDues] = useState(false)
+  const [clearDuesIdempotencyKey, setClearDuesIdempotencyKey] = useState('')
 
   // Discount Rule Modal
   const [isRuleModalOpen, setIsRuleModalOpen] = useState(false)
@@ -136,6 +148,27 @@ export default function Khata() {
     }
   }
 
+  const handleOpenOrderSlip = async (orderId) => {
+    if (!orderId || loadingOrderModal) return
+    setLoadingOrderModal(true)
+    try {
+      const res = await axios.get(`/api/orders/${orderId}`)
+      setSelectedOrderForModal(res.data)
+    } catch (err) {
+      console.error(err)
+      toast.error('Failed to load order slip details')
+    } finally {
+      setLoadingOrderModal(false)
+    }
+  }
+
+  const generateIdempotencyKey = () => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID()
+    }
+    return `khata-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  }
+
   // ==========================================
   // CUSTOMER REGISTRATION & EDIT
   // ==========================================
@@ -187,16 +220,43 @@ export default function Khata() {
   }
 
   // ==========================================
-  // RECORD PAYMENT AGAINST CUSTOMER
+  // RECORD PAYMENT AGAINST CUSTOMER (DEBIT)
   // ==========================================
+  const handleOpenPaymentModal = () => {
+    const outstanding = parseFloat(customerDetail?.balance || 0)
+    if (outstanding <= 0) {
+      return toast('Customer has no outstanding balance to settle.', { icon: '✅' })
+    }
+    setPaymentForm({
+      amount: '',
+      payment_method: 'Cash',
+      notes: '',
+      date: new Date().toISOString().slice(0, 10)
+    })
+    setPaymentIdempotencyKey(generateIdempotencyKey())
+    setIsPaymentModalOpen(true)
+  }
+
   const handlePaymentSubmit = async (e) => {
     e.preventDefault()
-    if (!paymentForm.amount || parseFloat(paymentForm.amount) <= 0) {
+    if (submittingPayment) return
+
+    const payAmount = parseFloat(paymentForm.amount)
+    const outstanding = parseFloat(customerDetail?.balance || 0)
+
+    if (!payAmount || isNaN(payAmount) || payAmount <= 0) {
       return toast.error('Enter a valid amount greater than 0')
     }
+    if (Math.round(payAmount * 100) > Math.round(outstanding * 100)) {
+      return toast.error(`Amount cannot exceed outstanding balance (Rs ${outstanding.toLocaleString()})`)
+    }
 
+    setSubmittingPayment(true)
     try {
-      const res = await axios.post(`/api/khata/customers/${selectedCustomerId}/payment`, paymentForm)
+      const res = await axios.post(`/api/khata/customers/${selectedCustomerId}/payment`, {
+        ...paymentForm,
+        idempotency_key: paymentIdempotencyKey
+      })
       toast.success(res.data.message || 'Payment recorded successfully!')
       setIsPaymentModalOpen(false)
       setPaymentForm({ amount: '', payment_method: 'Cash', notes: '', date: new Date().toISOString().slice(0, 10) })
@@ -204,6 +264,42 @@ export default function Khata() {
       await fetchCustomers()
     } catch (err) {
       toast.error(err?.response?.data?.error || 'Failed to record payment')
+    } finally {
+      setSubmittingPayment(false)
+    }
+  }
+
+  // ==========================================
+  // CLEAR FULL OUTSTANDING DUES (DEBIT)
+  // ==========================================
+  const handleOpenClearDuesModal = () => {
+    const outstanding = parseFloat(customerDetail?.balance || 0)
+    if (outstanding <= 0) {
+      return toast('Outstanding balance is already Rs 0.', { icon: '✅' })
+    }
+    setClearDuesForm({ payment_method: 'Cash', notes: '' })
+    setClearDuesIdempotencyKey(generateIdempotencyKey())
+    setIsClearDuesModalOpen(true)
+  }
+
+  const handleClearDuesSubmit = async (e) => {
+    e.preventDefault()
+    if (submittingClearDues) return
+
+    setSubmittingClearDues(true)
+    try {
+      const res = await axios.post(`/api/khata/customers/${selectedCustomerId}/clear-dues`, {
+        ...clearDuesForm,
+        idempotency_key: clearDuesIdempotencyKey
+      })
+      toast.success(res.data.message || 'All dues cleared!')
+      setIsClearDuesModalOpen(false)
+      await openCustomerDetail(selectedCustomerId)
+      await fetchCustomers()
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Failed to clear dues')
+    } finally {
+      setSubmittingClearDues(false)
     }
   }
 
@@ -716,26 +812,39 @@ export default function Khata() {
             {/* Financial Ledger Balance */}
             <div className="khata-balance-card">
               <div style={{ fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.8, color: '#94a3b8', fontWeight: 600 }}>
-                CURRENT OUTSTANDING BALANCE
+                REMAINING OUTSTANDING BALANCE
               </div>
               <div style={{ fontSize: 28, fontWeight: 900, color: parseFloat(customerDetail.balance) > 0 ? '#f87171' : '#34d399', margin: '4px 0 10px 0' }}>
                 Rs {Number(customerDetail.balance).toLocaleString()}
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, borderTop: '1px solid rgba(255,255,255,0.15)', paddingTop: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, borderTop: '1px solid rgba(255,255,255,0.15)', paddingTop: 8, gap: 8, flexWrap: 'wrap' }}>
                 <span>Total Credit: <strong>Rs {Number(customerDetail.total_credit).toLocaleString()}</strong></span>
-                <span>Total Paid: <strong>Rs {Number(customerDetail.total_paid).toLocaleString()}</strong></span>
+                <span>Payments Received: <strong style={{ color: '#34d399' }}>Rs {Number(customerDetail.total_paid).toLocaleString()}</strong></span>
               </div>
             </div>
 
-            {/* Quick Actions */}
+            {/* Quick Settlement Actions */}
             <div className="card" style={{ padding: 20, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 10 }}>
-              <button 
-                className="btn btn-primary" 
-                style={{ background: '#10b981', borderColor: '#10b981', justifyContent: 'center' }}
-                onClick={() => setIsPaymentModalOpen(true)}
-              >
-                <DollarSign size={16} /> Record Customer Payment
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button 
+                  className="btn btn-primary" 
+                  style={{ flex: 1, background: '#10b981', borderColor: '#10b981', justifyContent: 'center', opacity: parseFloat(customerDetail.balance) <= 0 ? 0.55 : 1 }}
+                  onClick={handleOpenPaymentModal}
+                  disabled={parseFloat(customerDetail.balance) <= 0}
+                  title={parseFloat(customerDetail.balance) <= 0 ? 'No outstanding balance' : 'Receive partial or full payment'}
+                >
+                  <DollarSign size={16} /> Receive Payment
+                </button>
+                <button 
+                  className="btn btn-primary" 
+                  style={{ flex: 1, background: '#0ea5e9', borderColor: '#0ea5e9', justifyContent: 'center', opacity: parseFloat(customerDetail.balance) <= 0 ? 0.55 : 1 }}
+                  onClick={handleOpenClearDuesModal}
+                  disabled={parseFloat(customerDetail.balance) <= 0}
+                  title={parseFloat(customerDetail.balance) <= 0 ? 'Balance already cleared' : 'Settle full outstanding balance to zero'}
+                >
+                  <CheckCircle2 size={16} /> Clear All Dues
+                </button>
+              </div>
               <button 
                 className="btn btn-secondary"
                 style={{ justifyContent: 'center' }}
@@ -876,7 +985,10 @@ export default function Khata() {
           {/* Transactions / Ledger Table */}
           <div className="card" style={{ padding: 0 }}>
             <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>Transaction History & Ledger</h3>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Wallet size={17} color="var(--primary)" />
+                <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>Transaction History & Ledger</h3>
+              </div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                 {transactions.length} record(s)
               </div>
@@ -887,10 +999,11 @@ export default function Khata() {
                 <thead>
                   <tr>
                     <th>Date & Time</th>
+                    <th>Transaction</th>
                     <th>Type</th>
                     <th>Order #</th>
                     <th>Amount</th>
-                    <th>Balance After</th>
+                    <th>Balance</th>
                     <th>Method</th>
                     <th>Notes</th>
                     <th>Recorded By</th>
@@ -899,44 +1012,68 @@ export default function Khata() {
                 </thead>
                 <tbody>
                   {transactions.length === 0 ? (
-                    <tr><td colSpan={9} style={{ textAlign: 'center', padding: 30, color: 'var(--text-muted)' }}>No transactions found for this customer.</td></tr>
+                    <tr><td colSpan={10} style={{ textAlign: 'center', padding: 30, color: 'var(--text-muted)' }}>No transactions found for this customer.</td></tr>
                   ) : (
-                    transactions.map(t => (
-                      <tr key={t.id} style={t.is_reversed ? { opacity: 0.5, textDecoration: 'line-through' } : {}}>
-                        <td style={{ fontWeight: 500 }}>
-                          {new Date(t.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                        </td>
-                        <td>
-                          <span className={`badge ${t.type === 'Credit' ? 'badge-danger' : t.type === 'Payment' ? 'badge-success' : 'badge-warning'}`}>
-                            {t.type}
-                          </span>
-                        </td>
-                        <td>{t.slip_number ? `Order #${t.slip_number}` : '-'}</td>
-                        <td style={{ fontWeight: 800, color: t.type === 'Credit' ? '#dc2626' : '#16a34a' }}>
-                          {t.type === 'Credit' ? '+' : '-'}Rs {Number(Math.abs(t.amount)).toLocaleString()}
-                        </td>
-                        <td style={{ fontWeight: 700 }}>
-                          Rs {Number(t.balance_after).toLocaleString()}
-                        </td>
-                        <td>{t.payment_method || 'Cash'}</td>
-                        <td style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                          {t.notes}
-                          {t.is_reversed && <div style={{ color: '#dc2626', fontWeight: 600 }}>Reversed: {t.reversal_reason}</div>}
-                        </td>
-                        <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{t.recorded_by || 'Staff'}</td>
-                        <td style={{ textAlign: 'right' }}>
-                          {!t.is_reversed && isAdminOrDev && (
-                            <button 
-                              className="btn btn-xs btn-secondary" 
-                              title="Reverse Transaction"
-                              onClick={() => handleReverseTransaction(t)}
-                            >
-                              Reverse
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))
+                    transactions.map(t => {
+                      const isCredit = t.type === 'Credit'
+                      const isDebit = t.type === 'Debit' || t.type === 'Payment'
+                      const isClearDues = isDebit && (t.notes || '').toLowerCase().startsWith('clear dues')
+                      const txLabel = isCredit
+                        ? `Order #${t.slip_number || t.order_id || '-'} Credit`
+                        : isClearDues
+                          ? 'Clear Dues'
+                          : isDebit
+                            ? 'Payment Received'
+                            : (t.type || 'Adjustment')
+
+                      return (
+                        <tr key={t.id} style={t.is_reversed ? { opacity: 0.5, textDecoration: 'line-through' } : {}}>
+                          <td style={{ fontWeight: 500, fontSize: 12 }}>
+                            {new Date(t.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                          </td>
+                          <td style={{ fontWeight: 600 }}>{txLabel}</td>
+                          <td>
+                            <span className={`badge ${isCredit ? 'badge-danger' : isDebit ? 'badge-success' : 'badge-warning'}`}>
+                              {isCredit ? 'Credit' : isDebit ? 'Debit' : t.type}
+                            </span>
+                          </td>
+                          <td>
+                            {t.order_id ? (
+                              <span 
+                                style={{ color: 'var(--primary)', cursor: 'pointer', fontWeight: 600, textDecoration: 'underline' }}
+                                onClick={() => handleOpenOrderSlip(t.order_id)}
+                                title="View Order Slip"
+                              >
+                                Order #{t.slip_number || t.order_id}
+                              </span>
+                            ) : '-'}
+                          </td>
+                          <td style={{ fontWeight: 800, color: isCredit ? '#dc2626' : '#16a34a' }}>
+                            {isCredit ? '+' : '-'}Rs {Number(Math.abs(t.amount)).toLocaleString()}
+                          </td>
+                          <td style={{ fontWeight: 700 }}>
+                            Rs {Number(t.balance_after).toLocaleString()}
+                          </td>
+                          <td>{t.payment_method || 'Cash'}</td>
+                          <td style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                            {t.notes}
+                            {t.is_reversed && <div style={{ color: '#dc2626', fontWeight: 600 }}>Reversed: {t.reversal_reason}</div>}
+                          </td>
+                          <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{t.recorded_by || 'Staff'}</td>
+                          <td style={{ textAlign: 'right' }}>
+                            {!t.is_reversed && isAdminOrDev && (
+                              <button 
+                                className="btn btn-xs btn-secondary" 
+                                title="Reverse Transaction"
+                                onClick={() => handleReverseTransaction(t)}
+                              >
+                                Reverse
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })
                   )}
                 </tbody>
               </table>
@@ -1035,32 +1172,42 @@ export default function Khata() {
       )}
 
       {/* ============================================================== */}
-      {/* MODAL 2: RECORD PAYMENT                                        */}
+      {/* MODAL 2: RECEIVE PAYMENT (DEBIT TRANSACTION)                   */}
       {/* ============================================================== */}
       {isPaymentModalOpen && (
-        <div className="modal-overlay" onClick={e => { if (e.target.classList.contains('modal-overlay')) setIsPaymentModalOpen(false) }}>
+        <div className="modal-overlay" onClick={e => { if (e.target.classList.contains('modal-overlay') && !submittingPayment) setIsPaymentModalOpen(false) }}>
           <div className="modal" style={{ maxWidth: 460 }}>
             <div className="modal-header">
               <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <DollarSign size={20} color="#10b981" /> Record Customer Payment
+                <DollarSign size={20} color="#10b981" /> Receive Payment (Debit)
               </h3>
-              <button className="modal-close" onClick={() => setIsPaymentModalOpen(false)}>✕</button>
+              <button className="modal-close" onClick={() => !submittingPayment && setIsPaymentModalOpen(false)}>✕</button>
             </div>
             <form onSubmit={handlePaymentSubmit} style={{ padding: 20 }}>
               <div style={{ background: '#f8fafc', padding: 12, borderRadius: 8, marginBottom: 16 }}>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Customer:</div>
                 <div style={{ fontSize: 16, fontWeight: 700 }}>{customerDetail?.name}</div>
                 <div style={{ fontSize: 13, color: '#dc2626', fontWeight: 600, marginTop: 4 }}>
-                  Outstanding Balance: Rs {Number(customerDetail?.balance).toLocaleString()}
+                  Outstanding Balance: Rs {Number(customerDetail?.balance || 0).toLocaleString()}
                 </div>
               </div>
 
               <div className="form-group" style={{ marginBottom: 12 }}>
-                <label>Payment Amount (Rs) *</label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <label style={{ margin: 0 }}>Payment Amount (Rs) *</label>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-secondary"
+                    onClick={() => setPaymentForm({ ...paymentForm, amount: String(parseFloat(customerDetail?.balance || 0)) })}
+                  >
+                    Full: Rs {Number(customerDetail?.balance || 0).toLocaleString()}
+                  </button>
+                </div>
                 <input 
                   type="number"
                   step="any"
-                  min="1"
+                  min="0.01"
+                  max={parseFloat(customerDetail?.balance || 0)}
                   className="form-control" 
                   placeholder="0.00"
                   value={paymentForm.amount} 
@@ -1068,6 +1215,11 @@ export default function Khata() {
                   required 
                   autoFocus
                 />
+                {parseFloat(paymentForm.amount) > parseFloat(customerDetail?.balance || 0) && (
+                  <small style={{ color: '#dc2626', fontWeight: 600, display: 'block', marginTop: 4 }}>
+                    Amount cannot exceed outstanding balance (Rs {Number(customerDetail?.balance || 0).toLocaleString()}).
+                  </small>
+                )}
               </div>
 
               <div style={{ display: 'flex', gap: 12, marginBottom: 12 }}>
@@ -1098,7 +1250,7 @@ export default function Khata() {
               </div>
 
               <div className="form-group" style={{ marginBottom: 16 }}>
-                <label>Notes / Memo</label>
+                <label>Notes / Memo (Optional)</label>
                 <input 
                   type="text"
                   className="form-control"
@@ -1109,8 +1261,76 @@ export default function Khata() {
               </div>
 
               <div className="modal-footer" style={{ borderTop: 'none', padding: 0 }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setIsPaymentModalOpen(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary" style={{ background: '#10b981', borderColor: '#10b981' }}>Record Payment</button>
+                <button type="button" className="btn btn-secondary" disabled={submittingPayment} onClick={() => setIsPaymentModalOpen(false)}>Cancel</button>
+                <button 
+                  type="submit" 
+                  className="btn btn-primary" 
+                  style={{ background: '#10b981', borderColor: '#10b981' }}
+                  disabled={submittingPayment || parseFloat(paymentForm.amount) > parseFloat(customerDetail?.balance || 0)}
+                >
+                  {submittingPayment ? 'Saving...' : 'Save Payment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* MODAL 2B: CLEAR DUES CONFIRMATION MODAL                        */}
+      {/* ============================================================== */}
+      {isClearDuesModalOpen && (
+        <div className="modal-overlay" onClick={e => { if (e.target.classList.contains('modal-overlay') && !submittingClearDues) setIsClearDuesModalOpen(false) }}>
+          <div className="modal" style={{ maxWidth: 440 }}>
+            <div className="modal-header">
+              <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <CheckCircle2 size={20} color="#0ea5e9" /> Clear All Dues
+              </h3>
+              <button className="modal-close" onClick={() => !submittingClearDues && setIsClearDuesModalOpen(false)}>✕</button>
+            </div>
+            <form onSubmit={handleClearDuesSubmit} style={{ padding: 20 }}>
+              <div style={{ background: '#f0f9ff', border: '1px solid #bae6fd', padding: 14, borderRadius: 8, marginBottom: 16 }}>
+                <div style={{ fontSize: 12, color: '#0369a1', fontWeight: 600 }}>CUSTOMER</div>
+                <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>{customerDetail?.name}</div>
+                <div style={{ fontSize: 12, color: '#0369a1', fontWeight: 600 }}>CURRENT OUTSTANDING BALANCE</div>
+                <div style={{ fontSize: 24, fontWeight: 900, color: '#dc2626' }}>
+                  Rs {Number(customerDetail?.balance || 0).toLocaleString()}
+                </div>
+                <div style={{ fontSize: 12, color: '#334155', marginTop: 6 }}>
+                  Confirm receiving the full outstanding amount. This will record a <strong>DEBIT</strong> transaction and set the remaining balance to <strong>Rs 0</strong>.
+                </div>
+              </div>
+
+              <div className="form-group" style={{ marginBottom: 12 }}>
+                <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Payment Method</label>
+                <select 
+                  className="form-control"
+                  value={clearDuesForm.payment_method}
+                  onChange={e => setClearDuesForm({ ...clearDuesForm, payment_method: e.target.value })}
+                >
+                  <option value="Cash">Cash</option>
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="Online / Card">Online / Card</option>
+                  <option value="Cheque">Cheque</option>
+                </select>
+              </div>
+
+              <div className="form-group" style={{ marginBottom: 16 }}>
+                <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Notes (Optional)</label>
+                <input 
+                  type="text"
+                  className="form-control"
+                  placeholder="e.g. Full settlement received"
+                  value={clearDuesForm.notes}
+                  onChange={e => setClearDuesForm({ ...clearDuesForm, notes: e.target.value })}
+                />
+              </div>
+
+              <div className="modal-footer" style={{ borderTop: 'none', padding: 0 }}>
+                <button type="button" className="btn btn-secondary" disabled={submittingClearDues} onClick={() => setIsClearDuesModalOpen(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" style={{ background: '#0ea5e9', borderColor: '#0ea5e9' }} disabled={submittingClearDues}>
+                  {submittingClearDues ? 'Processing...' : `Confirm & Clear Rs ${Number(customerDetail?.balance || 0).toLocaleString()}`}
+                </button>
               </div>
             </form>
           </div>
@@ -1409,6 +1629,16 @@ export default function Khata() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* MODAL 6: ORDER DETAIL & PRINTABLE SLIP MODAL                   */}
+      {/* ============================================================== */}
+      {selectedOrderForModal && (
+        <OrderDetailModal
+          order={selectedOrderForModal}
+          onClose={() => setSelectedOrderForModal(null)}
+        />
       )}
     </div>
   )
