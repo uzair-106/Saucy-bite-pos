@@ -145,6 +145,22 @@ export default function Settings() {
         if (typeof res.data?.value === 'boolean') setDuplicateProtection(res.data.value)
       })
       .catch(err => console.error(err))
+
+      axios.get(`${API}/api/settings/operator_item_permissions`, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      .then(res => {
+        if (res.data?.value) setOperatorItemPerms({ allow_edit: !!res.data.value.allow_edit, allow_delete: !!res.data.value.allow_delete })
+      })
+      .catch(err => console.error(err))
+
+      axios.get(`${API}/api/settings/stock_manager_permissions`, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      })
+      .then(res => {
+        if (res.data?.value) setStockManagerPerms({ allow_minus: !!res.data.value.allow_minus })
+      })
+      .catch(err => console.error(err))
     }
   }, [user?.role])
 
@@ -306,6 +322,8 @@ export default function Settings() {
   };
 
   // Sidebar Hover Behavior Setting
+  const [operatorItemPerms, setOperatorItemPerms] = useState({ allow_edit: false, allow_delete: false })
+  const [stockManagerPerms, setStockManagerPerms] = useState({ allow_minus: false })
   const [sidebarHoverBehavior, setSidebarHoverBehavior] = useState(() => {
     try {
       const saved = localStorage.getItem('sidebar_hover_behavior');
@@ -339,6 +357,32 @@ export default function Settings() {
       toast.success(newEnabled ? 'Sidebar hover expansion enabled' : 'Sidebar hover expansion disabled');
     } catch (err) {
       toast.success(newEnabled ? 'Sidebar hover enabled (local)' : 'Sidebar hover disabled (local)');
+    }
+  };
+
+  const handleToggleOperatorItemPerm = async (field) => {
+    const nextPerms = { ...operatorItemPerms, [field]: !operatorItemPerms[field] };
+    setOperatorItemPerms(nextPerms);
+    try {
+      await axios.post(`${API}/api/settings/operator_item_permissions`, nextPerms, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      });
+      toast.success('Operator item permissions updated');
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Failed to update operator permissions');
+    }
+  };
+
+  const handleToggleStockManagerMinus = async () => {
+    const nextPerms = { allow_minus: !stockManagerPerms.allow_minus };
+    setStockManagerPerms(nextPerms);
+    try {
+      await axios.post(`${API}/api/settings/stock_manager_permissions`, nextPerms, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      });
+      toast.success(nextPerms.allow_minus ? 'Stock Manager allowed to minus/remove stock' : 'Stock Manager minus/remove stock disabled');
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Failed to update Stock Manager permissions');
     }
   };
 
@@ -788,6 +832,60 @@ export default function Settings() {
                   </div>
                 </div>
 
+                {/* Operator Item Permissions (Add Item Page) */}
+                <div style={{
+                  background: 'var(--surface-2, #f8f9fa)',
+                  padding: 16,
+                  borderRadius: 10,
+                  border: '1px solid var(--border-color, #e0e0e0)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 14
+                }}>
+                  <div>
+                    <div style={{ fontSize: 15, fontWeight: 'bold' }}>Operator Item Permissions (Add Item)</div>
+                    <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
+                      Control whether Operator users can edit or delete menu items on the Add Item page.
+                    </p>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                    <span style={{ fontSize: 13, fontWeight: 600 }}>Allow Operator to Edit Items</span>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleToggleOperatorItemPerm('allow_edit')}
+                      onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && handleToggleOperatorItemPerm('allow_edit')}
+                      style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}
+                    >
+                      <span style={{ fontSize: 12, fontWeight: 'bold', color: operatorItemPerms.allow_edit ? 'var(--green, #10b981)' : '#888' }}>
+                        {operatorItemPerms.allow_edit ? 'ON' : 'OFF'}
+                      </span>
+                      <div style={{ width: 44, height: 24, borderRadius: 12, backgroundColor: operatorItemPerms.allow_edit ? 'var(--primary, #9A2127)' : '#ccc', position: 'relative', transition: 'background-color 0.2s ease', flexShrink: 0 }}>
+                        <div style={{ width: 18, height: 18, borderRadius: '50%', backgroundColor: '#fff', position: 'absolute', top: 3, left: operatorItemPerms.allow_edit ? 23 : 3, transition: 'left 0.2s ease', boxShadow: '0 1px 3px rgba(0,0,0,0.3)' }} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderTop: '1px dashed var(--border-color, #ddd)', paddingTop: 10 }}>
+                    <span style={{ fontSize: 13, fontWeight: 600 }}>Allow Operator to Delete Items</span>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleToggleOperatorItemPerm('allow_delete')}
+                      onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && handleToggleOperatorItemPerm('allow_delete')}
+                      style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}
+                    >
+                      <span style={{ fontSize: 12, fontWeight: 'bold', color: operatorItemPerms.allow_delete ? 'var(--green, #10b981)' : '#888' }}>
+                        {operatorItemPerms.allow_delete ? 'ON' : 'OFF'}
+                      </span>
+                      <div style={{ width: 44, height: 24, borderRadius: 12, backgroundColor: operatorItemPerms.allow_delete ? 'var(--primary, #9A2127)' : '#ccc', position: 'relative', transition: 'background-color 0.2s ease', flexShrink: 0 }}>
+                        <div style={{ width: 18, height: 18, borderRadius: '50%', backgroundColor: '#fff', position: 'absolute', top: 3, left: operatorItemPerms.allow_delete ? 23 : 3, transition: 'left 0.2s ease', boxShadow: '0 1px 3px rgba(0,0,0,0.3)' }} />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 {/* 2. Order Discounts */}
                 <div style={{
                   background: 'var(--surface-2, #f8f9fa)',
@@ -1049,6 +1147,7 @@ export default function Settings() {
                         >
                           <option value="Admin">Admin</option>
                           <option value="Operator">Operator</option>
+                          <option value="Stock Manager">Stock Manager</option>
                           {user?.role?.toLowerCase() === 'developer' && <option value="Developer">Developer</option>}
                         </select>
                       </div>
@@ -1269,6 +1368,43 @@ export default function Settings() {
                   <span className="spin" style={{ display: 'inline-block' }}>⟳</span> Saving policy...
                 </div>
               )}
+
+              {/* Stock Manager Role Optional Permissions */}
+              <div style={{
+                marginTop: 24,
+                background: 'var(--surface-2, #f8f9fa)',
+                padding: 16,
+                borderRadius: 10,
+                border: '1px solid var(--border-color, #e0e0e0)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap'
+              }}>
+                <div style={{ flex: 1, minWidth: 220 }}>
+                  <div style={{ fontSize: 15, fontWeight: 'bold' }}>Stock Manager — Allow Minus / Remove Stock</div>
+                  <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
+                    {stockManagerPerms.allow_minus
+                      ? 'ON: Stock Manager users can both Add and Minus/Remove stock.'
+                      : 'OFF (Default): Stock Manager users can only Add stock (cannot Minus/Remove stock).'}
+                  </p>
+                </div>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={handleToggleStockManagerMinus}
+                  onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && handleToggleStockManagerMinus()}
+                  style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}
+                >
+                  <span style={{ fontSize: 12, fontWeight: 'bold', color: stockManagerPerms.allow_minus ? 'var(--green, #10b981)' : '#888' }}>
+                    {stockManagerPerms.allow_minus ? 'ON' : 'OFF'}
+                  </span>
+                  <div style={{ width: 44, height: 24, borderRadius: 12, backgroundColor: stockManagerPerms.allow_minus ? 'var(--primary, #9A2127)' : '#ccc', position: 'relative', transition: 'background-color 0.2s ease', flexShrink: 0 }}>
+                    <div style={{ width: 18, height: 18, borderRadius: '50%', backgroundColor: '#fff', position: 'absolute', top: 3, left: stockManagerPerms.allow_minus ? 23 : 3, transition: 'left 0.2s ease', boxShadow: '0 1px 3px rgba(0,0,0,0.3)' }} />
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 

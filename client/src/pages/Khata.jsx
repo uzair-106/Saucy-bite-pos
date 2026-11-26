@@ -1026,9 +1026,11 @@ export default function Khata() {
               <button className="btn btn-secondary btn-sm" onClick={handleExportAllCustomersExcel} title="Export Full Khata to Excel">
                 <FileSpreadsheet size={15} /> Excel
               </button>
-              <button className="btn btn-primary" onClick={handleOpenAddCustomer}>
-                <Plus size={16} /> Register Khata Customer
-              </button>
+              {isAdminOrDev && (
+                <button className="btn btn-primary" onClick={handleOpenAddCustomer}>
+                  <Plus size={16} /> Register Khata Customer
+                </button>
+              )}
             </>
           )}
           {activeTab === 'packages' && isAdminOrDev && (
@@ -1169,12 +1171,14 @@ export default function Khata() {
                             >
                               Account / Ledger <ChevronRight size={13} />
                             </button>
-                            <button 
-                              className="btn btn-xs btn-secondary"
-                              onClick={() => handleOpenEditCustomer(c)}
-                            >
-                              <Edit2 size={13} />
-                            </button>
+                            {isAdminOrDev && (
+                              <button 
+                                className="btn btn-xs btn-secondary"
+                                onClick={() => handleOpenEditCustomer(c)}
+                              >
+                                <Edit2 size={13} />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1292,9 +1296,11 @@ export default function Khata() {
             <div className="card" style={{ padding: 20 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
                 <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>{customerDetail.name}</h3>
-                <button className="btn btn-xs btn-secondary" onClick={() => handleOpenEditCustomer(customerDetail)}>
-                  <Edit2 size={12} /> Edit Details
-                </button>
+                {isAdminOrDev && (
+                  <button className="btn btn-xs btn-secondary" onClick={() => handleOpenEditCustomer(customerDetail)}>
+                    <Edit2 size={12} /> Edit Details
+                  </button>
+                )}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, color: 'var(--text-secondary)' }}>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1455,12 +1461,12 @@ export default function Khata() {
                         <th>Start Date</th>
                         <th>Expiry Date</th>
                         <th>Status</th>
-                        <th style={{ textAlign: 'right' }}>Actions</th>
+                        {isAdminOrDev && <th style={{ textAlign: 'right' }}>Actions</th>}
                       </tr>
                     </thead>
                     <tbody>
                       {customDiscounts.length === 0 ? (
-                        <tr><td colSpan={7} style={{ textAlign: 'center', padding: 20, color: 'var(--text-muted)' }}>No custom discount rules added yet.</td></tr>
+                        <tr><td colSpan={isAdminOrDev ? 7 : 6} style={{ textAlign: 'center', padding: 20, color: 'var(--text-muted)' }}>No custom discount rules added yet.</td></tr>
                       ) : (
                         customDiscounts.map(r => (
                           <tr key={r.id}>
@@ -1490,11 +1496,13 @@ export default function Khata() {
                                 {r.is_active ? 'Active' : 'Disabled'}
                               </span>
                             </td>
-                            <td style={{ textAlign: 'right' }}>
-                              <button className="btn btn-xs btn-danger" onClick={() => handleDeleteRule(r.id)}>
-                                <Trash2 size={13} />
-                              </button>
-                            </td>
+                            {isAdminOrDev && (
+                              <td style={{ textAlign: 'right' }}>
+                                <button className="btn btn-xs btn-danger" onClick={() => handleDeleteRule(r.id)}>
+                                  <Trash2 size={13} />
+                                </button>
+                              </td>
+                            )}
                           </tr>
                         ))
                       )}
@@ -1530,12 +1538,12 @@ export default function Khata() {
                     <th>Method</th>
                     <th>Notes</th>
                     <th>Recorded By</th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
+                    {isAdminOrDev && <th style={{ textAlign: 'right' }}>Actions</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {transactions.length === 0 ? (
-                    <tr><td colSpan={10} style={{ textAlign: 'center', padding: 30, color: 'var(--text-muted)' }}>No transactions found for this customer.</td></tr>
+                    <tr><td colSpan={isAdminOrDev ? 10 : 9} style={{ textAlign: 'center', padding: 30, color: 'var(--text-muted)' }}>No transactions found for this customer.</td></tr>
                   ) : (
                     transactions.map(t => {
                       const isCredit = t.type === 'Credit'
@@ -1583,17 +1591,19 @@ export default function Khata() {
                             {t.is_reversed && <div style={{ color: '#dc2626', fontWeight: 600 }}>Reversed: {t.reversal_reason}</div>}
                           </td>
                           <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{t.recorded_by || 'Staff'}</td>
-                          <td style={{ textAlign: 'right' }}>
-                            {!t.is_reversed && isAdminOrDev && (
-                              <button 
-                                className="btn btn-xs btn-secondary" 
-                                title="Reverse Transaction"
-                                onClick={() => handleReverseTransaction(t)}
-                              >
-                                Reverse
-                              </button>
-                            )}
-                          </td>
+                          {isAdminOrDev && (
+                            <td style={{ textAlign: 'right' }}>
+                              {!t.is_reversed && (
+                                <button 
+                                  className="btn btn-xs btn-secondary" 
+                                  title="Reverse Transaction"
+                                  onClick={() => handleReverseTransaction(t)}
+                                >
+                                  Reverse
+                                </button>
+                              )}
+                            </td>
+                          )}
                         </tr>
                       )
                     })

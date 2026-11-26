@@ -13,11 +13,14 @@ export default function ProtectedRoute({ children, allowedRoles }) {
     return children
   }
 
-  // If allowedRoles is provided, check if user's role is in the list
-  if (allowedRoles && !allowedRoles.includes(user?.role)) {
-    // Inconsistent case handling: allow 'admin' or 'Admin' etc. 
-    const userRole = user?.role?.charAt(0).toUpperCase() + user?.role?.slice(1).toLowerCase();
-    if (!allowedRoles.includes(userRole)) {
+  // If allowedRoles is provided, check if user's role is in the list (case-insensitive)
+  if (allowedRoles) {
+    const currentRole = (user?.role || '').toLowerCase();
+    const isAllowed = allowedRoles.some(r => r.toLowerCase() === currentRole);
+    if (!isAllowed) {
+      if (currentRole === 'stock manager') {
+        return <Navigate to="/stock-management" replace />
+      }
       return <Navigate to="/" replace />
     }
   }

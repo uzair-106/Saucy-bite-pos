@@ -49,8 +49,8 @@ export default function Expenses() {
 
   // Form State
   const [form, setForm] = useState({
-    category: 'Utility',
-    subcategory: 'Electricity Bill',
+    category: 'Fuel',
+    subcategory: 'Daily Fuel',
     expense_name: '',
     amount: '',
     quantity: '1',
@@ -103,7 +103,7 @@ export default function Expenses() {
   }
 
   // Open Modal
-  const handleOpenAdd = (defaultCat = 'Utility') => {
+  const handleOpenAdd = (defaultCat = 'Fuel') => {
     setIsEdit(false)
     setEditId(null)
     setForm({
@@ -202,7 +202,7 @@ export default function Expenses() {
           <button 
             className="btn btn-primary" 
             style={{ background: '#10b981', borderColor: '#10b981' }}
-            onClick={() => handleOpenAdd('Utility')}
+            onClick={() => handleOpenAdd('Fuel')}
           >
             <Plus size={16} /> Record Expense
           </button>
@@ -270,18 +270,7 @@ export default function Expenses() {
           </div>
         </div>
 
-        {/* Utility Total */}
-        <div className="expense-stat-card" onClick={() => setSelectedCategory('Utility')} style={{ cursor: 'pointer' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              Utility Bills
-            </span>
-            <Zap size={15} color="#ca8a04" style={{ flexShrink: 0 }} />
-          </div>
-          <div style={{ fontSize: 16, fontWeight: 800, color: '#ca8a04', lineHeight: 1.2 }}>
-            {CURRENCY}{(categoryTotals.Utility || 0).toLocaleString()}
-          </div>
-        </div>
+        
 
         {/* Fuel Total */}
         <div className="expense-stat-card" onClick={() => setSelectedCategory('Fuel')} style={{ cursor: 'pointer' }}>
@@ -312,6 +301,19 @@ export default function Expenses() {
           </div>
           <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
             Today: {CURRENCY}{cylinderSummary.todayTotal.toLocaleString()}
+          </div>
+        </div>
+
+        {/* Utility Total */}
+        <div className="expense-stat-card" onClick={() => setSelectedCategory('Utility')} style={{ cursor: 'pointer' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              Utility Bills
+            </span>
+            <Zap size={15} color="#ca8a04" style={{ flexShrink: 0 }} />
+          </div>
+          <div style={{ fontSize: 16, fontWeight: 800, color: '#ca8a04', lineHeight: 1.2 }}>
+            {CURRENCY}{(categoryTotals.Utility || 0).toLocaleString()}
           </div>
         </div>
 
@@ -379,7 +381,7 @@ export default function Expenses() {
         <div style={{ padding: '15px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
           {/* Category Filter Pills */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            {['all', 'Utility', 'Fuel', 'Cylinder', ...(settings.enable_salary ? ['Salary'] : []), 'Other', 'Production Cost'].map(cat => (
+            {['all',  'Fuel', 'Cylinder','Utility', ...(settings.enable_salary ? ['Salary'] : []), 'Other', 'Production Cost'].map(cat => (
               <button
                 key={cat}
                 className={`btn btn-xs ${selectedCategory === cat ? 'btn-primary' : 'btn-secondary'}`}
@@ -532,7 +534,7 @@ export default function Expenses() {
                   Select Category *
                 </label>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }}>
-                  {['Utility', 'Fuel', 'Cylinder', ...(settings.enable_salary ? ['Salary'] : []), 'Other'].map(cat => (
+                  {['Fuel', 'Cylinder','Utility',  ...(settings.enable_salary ? ['Salary'] : []), 'Other'].map(cat => (
                     <button
                       key={cat}
                       type="button"

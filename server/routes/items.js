@@ -64,6 +64,17 @@ router.post('/', authenticateToken, async (req, res) => {
 
 // PUT update item
 router.put('/:id', authenticateToken, async (req, res) => {
+  const role = (req.user?.role || '').toLowerCase();
+  if (!['admin', 'developer'].includes(role)) {
+    try {
+      const permRes = await pool.query("SELECT value FROM system_settings WHERE key = 'operator_item_permissions'");
+      if (!permRes.rows[0]?.value?.allow_edit) {
+        return res.status(403).json({ error: 'Permission denied: Operator is not allowed to edit items.' });
+      }
+    } catch (e) {
+      return res.status(403).json({ error: 'Permission check failed.' });
+    }
+  }
   const { category_id, name, price, image_url, size_options, status } = req.body;
   try {
     const result = await pool.query(
@@ -80,6 +91,17 @@ router.put('/:id', authenticateToken, async (req, res) => {
 
 // DELETE item
 router.delete('/:id', authenticateToken, async (req, res) => {
+  const role = (req.user?.role || '').toLowerCase();
+  if (!['admin', 'developer'].includes(role)) {
+    try {
+      const permRes = await pool.query("SELECT value FROM system_settings WHERE key = 'operator_item_permissions'");
+      if (!permRes.rows[0]?.value?.allow_delete) {
+        return res.status(403).json({ error: 'Permission denied: Operator is not allowed to delete items.' });
+      }
+    } catch (e) {
+      return res.status(403).json({ error: 'Permission check failed.' });
+    }
+  }
   try {
     await pool.query('DELETE FROM items WHERE id = $1', [req.params.id]);
     res.json({ message: 'Item deleted successfully' });

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import axios from '../api'
 import toast from 'react-hot-toast'
 import { CURRENCY } from '../config'
@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 
 import { usePOS } from '../contexts/POSContext'
+import { useAuth } from '../contexts/AuthContext'
 
 const SIZES = ['S', 'M', 'L' , 'XL', 'XXL', 'REGULAR']
 
@@ -33,6 +34,27 @@ const parseSizeOpt = (str, defaultPrice) => {
 };
 
 export default function Inventory() {
+  const { user } = useAuth()
+  const isAdminOrDev = ['admin', 'developer'].includes((user?.role || '').toLowerCase())
+  const [operatorItemPerms, setOperatorItemPerms] = useState({ allow_edit: false, allow_delete: false })
+
+  useEffect(() => {
+    axios.get('/api/settings/operator_item_permissions')
+      .then(res => {
+        if (res.data?.value) {
+          setOperatorItemPerms({
+            allow_edit: !!res.data.value.allow_edit,
+            allow_delete: !!res.data.value.allow_delete
+          })
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  const canEditItem = isAdminOrDev || operatorItemPerms.allow_edit
+  const canDeleteItem = isAdminOrDev || operatorItemPerms.allow_delete
+  const showActionsCol = canEditItem || canDeleteItem
+
   const {
     categories,
     setCategories,
@@ -248,14 +270,14 @@ export default function Inventory() {
                 <th>Category</th>
                 <th>Sizes & Prices</th>
                 <th>Status</th>
-                <th>Actions</th>
+                {showActionsCol && <th>Actions</th>}
               </tr>
             </thead>
             <tbody>
               {loading
                 ? Array.from({ length: 6 }).map((_, i) => (
                     <tr key={i}>
-                      {Array.from({ length: 7 }).map((__, j) => (
+                      {Array.from({ length: showActionsCol ? 7 : 6 }).map((__, j) => (
                         <td key={j}><div className="skeleton" style={{ height: 18, width: '80%', borderRadius: 4 }} /></td>
                       ))}
                     </tr>
@@ -304,18 +326,24 @@ export default function Inventory() {
                           {item.status}
                         </span>
                       </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: 8 }}>
-                          <button className="btn btn-sm btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: 6 }} onClick={() => openEdit(item)}><Edit size={14} /> Edit</button>
-                          <button className="btn btn-sm btn-danger" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => handleDelete(item.id)}><Trash2 size={16} /></button>
-                        </div>
-                      </td>
+                      {showActionsCol && (
+                        <td>
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            {canEditItem && (
+                              <button className="btn btn-sm btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: 6 }} onClick={() => openEdit(item)}><Edit size={14} /> Edit</button>
+                            )}
+                            {canDeleteItem && (
+                              <button className="btn btn-sm btn-danger" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => handleDelete(item.id)}><Trash2 size={16} /></button>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))
               }
               {!loading && filteredItems.length === 0 && (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>
+                  <td colSpan={showActionsCol ? 7 : 6} style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>
                     No items found. Click "Add New Item" to get started.
                   </td>
                 </tr>

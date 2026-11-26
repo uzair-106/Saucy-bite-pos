@@ -39,9 +39,9 @@ export default function App() {
               </ProtectedRoute>
             }
           >
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/pos" element={<POS />} />
-            <Route path="/inventory" element={<Inventory />} />
+            <Route path="/" element={<ProtectedRoute allowedRoles={['Admin', 'Operator']}><Dashboard /></ProtectedRoute>} />
+            <Route path="/pos" element={<ProtectedRoute allowedRoles={['Admin', 'Operator']}><POS /></ProtectedRoute>} />
+            <Route path="/inventory" element={<ProtectedRoute allowedRoles={['Admin', 'Operator']}><Inventory /></ProtectedRoute>} />
             
             {/* Routes allowed for both Admin and Operator */}
             <Route path="/hold-payments" element={<ProtectedRoute allowedRoles={['Admin', 'Operator']}><HoldPayments /></ProtectedRoute>} />
@@ -49,7 +49,7 @@ export default function App() {
             <Route path="/sales-item" element={<ProtectedRoute allowedRoles={['Admin']}><SalesItem /></ProtectedRoute>} />
             <Route path="/reports" element={<ProtectedRoute allowedRoles={['Admin']}><Reports isTodaySales={false} /></ProtectedRoute>} />
             <Route path="/cancel-requests" element={<ProtectedRoute allowedRoles={['Admin']}><CancelRequests /></ProtectedRoute>} />
-            <Route path="/stock-management" element={<ProtectedRoute allowedRoles={['Admin']}><StockManagement /></ProtectedRoute>} />
+            <Route path="/stock-management" element={<ProtectedRoute allowedRoles={['Admin', 'Stock Manager']}><StockManagement /></ProtectedRoute>} />
             <Route path="/manual-production-cost" element={<ProtectedRoute allowedRoles={['Admin']}><ManualProductionCost /></ProtectedRoute>} />
             <Route path="/product-cost" element={<ProtectedRoute allowedRoles={['Admin']}><ProductCostManagement /></ProtectedRoute>} />
             

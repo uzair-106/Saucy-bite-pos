@@ -3,9 +3,33 @@ const router = express.Router();
 const pool = require('../db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
 
-// Apply admin-only auth to all stock routes
+// Allow Admin, Developer, and Stock Manager to access stock routes
+const allowAdminOrStockManager = (req, res, next) => {
+  const role = (req.user?.role || '').toLowerCase();
+  if (['admin', 'developer', 'stock manager'].includes(role)) {
+    return next();
+  }
+  return res.status(403).json({ error: 'Access denied. Admin or Stock Manager role required.' });
+};
+
+const checkStockManagerMinusPerm = async (req, res, next) => {
+  const role = (req.user?.role || '').toLowerCase();
+  if (['admin', 'developer'].includes(role)) {
+    return next();
+  }
+  try {
+    const permRes = await pool.query("SELECT value FROM system_settings WHERE key = 'stock_manager_permissions'");
+    if (permRes.rows[0]?.value?.allow_minus) {
+      return next();
+    }
+    return res.status(403).json({ error: 'Permission denied: Stock Manager is not allowed to remove/minus stock.' });
+  } catch (err) {
+    return res.status(403).json({ error: 'Permission check failed.' });
+  }
+};
+
 router.use(authenticateToken);
-router.use(isAdmin);
+router.use(allowAdminOrStockManager);
 
 // GET stock alerts (low stock)
 router.get('/alerts', authenticateToken, async (req, res) => {
@@ -440,7 +464,7 @@ router.get('/:id/batches', async (req, res) => {
 });
 
 // POST minus stock
-router.post('/minus', async (req, res) => {
+router.post('/minus', checkStockManagerMinusPerm, async (req, res) => {
   const { stock_id, stock_history_id, quantity, reason } = req.body;
   if (!stock_id || !quantity || !reason) {
     return res.status(400).json({ error: 'Missing required fields' });
@@ -508,6 +532,93 @@ router.post('/minus', async (req, res) => {
     await client.query('ROLLBACK');
     console.error('Error in minus stock:', error);
     res.status(500).json({ error: 'Failed to minus stock' });
+  } finally {
+    client.release();
+  }
+});
+
+// BULK MINUS / REMOVE REMAINING STOCK (FIFO batch deduction + waste history)
+router.post('/bulk-minus', checkStockManagerMinusPerm, async (req, res) => {
+  const { entries, reason: globalReason } = req.body;
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return res.status(400).json({ error: 'No items selected for stock removal' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    let processedCount = 0;
+
+    for (const entry of entries) {
+      const stock_id = entry.stock_id;
+      const deductQty = parseFloat(entry.quantity);
+      const reasonText = (entry.reason || globalReason || 'Bulk Remove Remaining Stock').trim();
+
+      if (!stock_id || isNaN(deductQty) || deductQty <= 0) continue;
+
+      const stockCheck = await client.query('SELECT quantity, name FROM stock WHERE id = $1 FOR UPDATE', [stock_id]);
+      if (stockCheck.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: `Stock item ID ${stock_id} not found` });
+      }
+
+      const currentQty = parseFloat(stockCheck.rows[0].quantity) || 0;
+      const itemName = stockCheck.rows[0].name;
+
+      if (deductQty > currentQty + 0.0001) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: `Cannot remove ${deductQty} of ${itemName}. Only ${currentQty.toFixed(3)} remaining.`
+        });
+      }
+
+      // FIFO deduct from stock_history batches
+      let remainingToDeduct = deductQty;
+      const batches = await client.query(
+        `SELECT id, remaining_quantity FROM stock_history
+         WHERE stock_id = $1 AND remaining_quantity > 0
+         ORDER BY created_at ASC, id ASC FOR UPDATE`,
+        [stock_id]
+      );
+
+      for (const batch of batches.rows) {
+        if (remainingToDeduct <= 0) break;
+        const batchRem = parseFloat(batch.remaining_quantity) || 0;
+        const take = Math.min(batchRem, remainingToDeduct);
+        if (take > 0) {
+          await client.query(
+            'UPDATE stock_history SET remaining_quantity = remaining_quantity - $1 WHERE id = $2',
+            [take, batch.id]
+          );
+          remainingToDeduct -= take;
+        }
+      }
+
+      await client.query(
+        'UPDATE stock SET quantity = GREATEST(0, quantity - $1), updated_at = NOW() WHERE id = $2',
+        [deductQty, stock_id]
+      );
+
+      await client.query(
+        `INSERT INTO stock_waste_history (stock_id, stock_history_id, quantity, reason)
+         VALUES ($1, NULL, $2, $3)`,
+        [stock_id, deductQty, reasonText]
+      );
+
+      processedCount++;
+    }
+
+    if (processedCount === 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Please enter a valid quantity greater than 0 for at least one item' });
+    }
+
+    await client.query('COMMIT');
+    res.json({ success: true, count: processedCount, message: `Removed remaining stock for ${processedCount} item(s).` });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('Error in bulk-minus stock:', error);
+    res.status(500).json({ error: 'Failed to remove remaining stock: ' + error.message });
   } finally {
     client.release();
   }

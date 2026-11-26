@@ -73,6 +73,12 @@ router.get('/:key', async (req, res) => {
       if (key === 'stock_deduction_settings') {
         return res.json({ success: true, value: { policy: 'protect_negative' } });
       }
+      if (key === 'operator_item_permissions') {
+        return res.json({ success: true, value: { allow_edit: false, allow_delete: false } });
+      }
+      if (key === 'stock_manager_permissions') {
+        return res.json({ success: true, value: { allow_minus: false } });
+      }
       return res.json({ success: true, value: null });
     }
     
@@ -157,8 +163,8 @@ router.post('/:key', authenticateToken, (req, res, next) => {
     return next();
   }
 
-  // system_locked and target_revenue require Admin or Developer
-  if (key === 'system_locked' || key === 'target_revenue') {
+  // system_locked, target_revenue, operator_item_permissions, and stock_manager_permissions require Admin or Developer
+  if (key === 'system_locked' || key === 'target_revenue' || key === 'operator_item_permissions' || key === 'stock_manager_permissions') {
     return isAdmin(req, res, next);
   }
 

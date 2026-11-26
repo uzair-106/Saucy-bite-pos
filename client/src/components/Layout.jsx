@@ -38,16 +38,18 @@ import {
   User,
   ArrowRight,
   DollarSign,
-  BookOpen
+  BookOpen,
+  UtensilsCrossed,
+  Wallet
 } from 'lucide-react'
 
 const navGroups = [
   {
     title: 'Main Menu',
     items: [
-      { to: '/', icon: <LayoutDashboard size={18} strokeWidth={2.2} />, label: 'Dashboard' },
-      { to: '/pos', icon: <Receipt size={18} strokeWidth={2.2} />, label: 'Point of Sale & Billing' },
-      { to: '/hold-payments', icon: <Clock size={18} strokeWidth={2.2} />, label: 'Hold Payment' },
+      { to: '/', icon: <LayoutDashboard size={18} strokeWidth={2.2} />, label: 'Dashboard', roles: ['Admin', 'Operator'] },
+      { to: '/pos', icon: <UtensilsCrossed size={18} strokeWidth={2.2} />, label: 'Order Taking', roles: ['Admin', 'Operator'] },
+      { to: '/hold-payments', icon: <Clock size={18} strokeWidth={2.2} />, label: 'Hold Payment', roles: ['Admin', 'Operator'] },
       { to: '/today-sales', icon: <CalendarDays size={18} strokeWidth={2.2} />, label: "Today Sale", roles: ['Admin', 'Operator'] },
       { to: '/cancel-requests', icon: <Ban size={18} strokeWidth={2.2} />, label: 'Cancel / Return', roles: ['Admin'] },
     ]
@@ -55,7 +57,7 @@ const navGroups = [
   {
     title: 'Finance & Accounts',
     items: [
-      { to: '/expenses', icon: <DollarSign size={18} strokeWidth={2.2} />, label: 'Expenses', roles: ['Admin', 'Operator'] },
+      { to: '/expenses', icon: <Wallet size={18} strokeWidth={2.2} />, label: 'Expenses', roles: ['Admin', 'Operator'] },
       { to: '/khata', icon: <BookOpen size={18} strokeWidth={2.2} />, label: 'Khata / Credit', roles: ['Admin', 'Operator'] },
     ]
   },
@@ -69,8 +71,8 @@ const navGroups = [
   {
     title: 'Item Management',
     items: [
-      { to: '/inventory', icon: <PlusCircle size={18} strokeWidth={2.2} />, label: 'Add Item' },
-      { to: '/stock-management', icon: <Database size={18} strokeWidth={2.2} />, label: 'Stock Management', roles: ['Admin'] },
+      { to: '/inventory', icon: <PlusCircle size={18} strokeWidth={2.2} />, label: 'Add Item', roles: ['Admin', 'Operator'] },
+      { to: '/stock-management', icon: <Database size={18} strokeWidth={2.2} />, label: 'Stock Management', roles: ['Admin', 'Stock Manager'] },
       { to: '/manual-production-cost', icon: <Calculator size={18} strokeWidth={2.2} />, label: 'Production Cost', roles: ['Admin'] },
       { to: '/product-cost', icon: <Package size={18} strokeWidth={2.2} />, label: 'Inventory Costing', roles: ['Admin'] },
     ]
@@ -323,7 +325,7 @@ export default function Layout() {
 
   const pageTitle = {
     '/': 'Dashboard Overview',
-    '/pos': 'Point of Sale & Billing',
+    '/pos': 'Order Taking',
     '/inventory': 'Add Item',
     '/hold-payments': 'Live Order Management',
     '/today-sales': "Today Sale Analysis",
@@ -347,8 +349,8 @@ export default function Layout() {
     items: group.items.filter(item => {
       if (user?.role?.toLowerCase() === 'developer') return true
       if (!item.roles) return true
-      const userRole = user?.role?.charAt(0).toUpperCase() + user?.role?.slice(1).toLowerCase()
-      return item.roles.includes(userRole)
+      const currentRole = (user?.role || '').toLowerCase()
+      return item.roles.some(r => r.toLowerCase() === currentRole)
     })
   })).filter(group => group.items.length > 0)
 
@@ -506,14 +508,18 @@ export default function Layout() {
               </div>
               <div className="dropdown-divider"></div>
               <div className="dropdown-menu">
-                <button className="dropdown-item" onClick={() => { setIsShiftCloseOpen(true); setIsSidebarProfileOpen(false); }}>
-                  <Clock size={16} />
-                  <span>Shift Closing</span>
-                </button>
-                <button className="dropdown-item" onClick={() => { setIsDailyCloseOpen(true); setIsSidebarProfileOpen(false); }}>
-                  <CalendarDays size={16} />
-                  <span>Day Closing</span>
-                </button>
+                {user?.role?.toLowerCase() !== 'stock manager' && (
+                  <>
+                    <button className="dropdown-item" onClick={() => { setIsShiftCloseOpen(true); setIsSidebarProfileOpen(false); }}>
+                      <Clock size={16} />
+                      <span>Shift Closing</span>
+                    </button>
+                    <button className="dropdown-item" onClick={() => { setIsDailyCloseOpen(true); setIsSidebarProfileOpen(false); }}>
+                      <CalendarDays size={16} />
+                      <span>Day Closing</span>
+                    </button>
+                  </>
+                )}
                 <button className="dropdown-item" onClick={() => { navigate('/settings'); setIsSidebarProfileOpen(false); }}>
                   <Settings size={16} />
                   <span>My Account</span>
@@ -727,14 +733,18 @@ export default function Layout() {
                   </div>
                   <div className="dropdown-divider"></div>
                   <div className="dropdown-menu">
-                    <button className="dropdown-item" onClick={() => { setIsShiftCloseOpen(true); setIsProfileOpen(false); }}>
-                      <Clock size={16} />
-                      <span>Shift Closing</span>
-                    </button>
-                    <button className="dropdown-item" onClick={() => { setIsDailyCloseOpen(true); setIsProfileOpen(false); }}>
-                      <CalendarDays size={16} />
-                      <span>Day Closing</span>
-                    </button>
+                    {user?.role?.toLowerCase() !== 'stock manager' && (
+                      <>
+                        <button className="dropdown-item" onClick={() => { setIsShiftCloseOpen(true); setIsProfileOpen(false); }}>
+                          <Clock size={16} />
+                          <span>Shift Closing</span>
+                        </button>
+                        <button className="dropdown-item" onClick={() => { setIsDailyCloseOpen(true); setIsProfileOpen(false); }}>
+                          <CalendarDays size={16} />
+                          <span>Day Closing</span>
+                        </button>
+                      </>
+                    )}
                     <button className="dropdown-item" onClick={() => { navigate('/settings'); setIsProfileOpen(false); }}>
                       <Settings size={16} />
                       <span>My Account</span>

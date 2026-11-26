@@ -7,10 +7,25 @@ import {
 import toast from 'react-hot-toast'
 import axios from '../api'
 import * as XLSX from 'xlsx'
+import { useAuth } from '../contexts/AuthContext'
 
 const UNITS = ['kg', 'pieces', 'liter', 'g', 'ml', 'packet', 'can', 'box']
 
 export default function StockManagement() {
+  const { user } = useAuth()
+  const userRole = (user?.role || '').toLowerCase()
+  const isAdminOrDev = ['admin', 'developer'].includes(userRole)
+  const isStockManager = userRole === 'stock manager'
+  const [stockManagerAllowMinus, setStockManagerAllowMinus] = useState(false)
+  const canMinusStock = isAdminOrDev || (isStockManager && stockManagerAllowMinus)
+
+  useEffect(() => {
+    axios.get('/api/settings/stock_manager_permissions')
+      .then(res => {
+        if (res.data?.value) setStockManagerAllowMinus(!!res.data.value.allow_minus)
+      })
+      .catch(() => {})
+  }, [])
   const [stockItems, setStockItems] = useState([])
   const [history, setHistory] = useState([])
   const [loading, setLoading] = useState(true)
@@ -54,6 +69,11 @@ export default function StockManagement() {
   const [isBulkDailyModalOpen, setIsBulkDailyModalOpen] = useState(false)
   const [bulkDailyEntries, setBulkDailyEntries] = useState([])
   const bulkDailyFileRef = useRef(null)
+
+  // 3B. Bulk Remove Remaining Stock Modal
+  const [isBulkRemoveModalOpen, setIsBulkRemoveModalOpen] = useState(false)
+  const [bulkRemoveEntries, setBulkRemoveEntries] = useState([])
+  const [bulkRemoveReason, setBulkRemoveReason] = useState('Bulk Remove Remaining Stock')
 
   // 4. Single Daily Addition Modal (Preserved for single quick use)
   const [isDailyModalOpen, setIsDailyModalOpen] = useState(false)
@@ -446,6 +466,124 @@ export default function StockManagement() {
     }
   }
 
+  // ==========================================
+  // 3B. BULK REMOVE REMAINING STOCK
+  // ==========================================
+  const openBulkRemoveModal = () => {
+    const available = stockItems.map(s => {
+      const rem = parseFloat(s.quantity) || 0
+      return {
+        stock_id: s.id,
+        name: s.name,
+        unit: s.unit,
+        current_remaining: rem,
+        selected: false,
+        remove_qty: '',
+        in_hand_qty: ''
+      }
+    })
+    setBulkRemoveEntries(available)
+    setBulkRemoveReason('Bulk Remove Remaining Stock')
+    setIsBulkRemoveModalOpen(true)
+  }
+
+  const handleBulkRemoveChange = (stock_id, field, value) => {
+    setBulkRemoveEntries(prev => prev.map(item => {
+      if (item.stock_id !== stock_id) return item
+      const rem = item.current_remaining
+      const updated = { ...item }
+
+      if (field === 'remove_qty') {
+        updated.remove_qty = value
+        if (value === '') {
+          updated.in_hand_qty = ''
+          updated.selected = false
+        } else {
+          const r = parseFloat(value)
+          if (!isNaN(r) && r >= 0) {
+            const newInHand = Math.max(0, parseFloat((rem - r).toFixed(3)))
+            updated.in_hand_qty = String(newInHand)
+            updated.selected = r > 0
+          }
+        }
+      } else if (field === 'in_hand_qty') {
+        updated.in_hand_qty = value
+        if (value === '') {
+          updated.remove_qty = ''
+          updated.selected = false
+        } else {
+          const ih = parseFloat(value)
+          if (!isNaN(ih) && ih >= 0) {
+            const calcRemove = Math.max(0, parseFloat((rem - ih).toFixed(3)))
+            updated.remove_qty = String(calcRemove)
+            updated.selected = calcRemove > 0
+          }
+        }
+      }
+
+      return updated
+    }))
+  }
+
+  const toggleBulkRemoveSelect = (stock_id) => {
+    setBulkRemoveEntries(prev => prev.map(item =>
+      item.stock_id === stock_id ? { ...item, selected: !item.selected } : item
+    ))
+  }
+
+  const toggleSelectAllBulkRemove = (selectAll) => {
+    setBulkRemoveEntries(prev => prev.map(item => ({ ...item, selected: item.current_remaining > 0 ? selectAll : false })))
+  }
+
+  const handleFillZeroAllBulkRemove = () => {
+    setBulkRemoveEntries(prev => prev.map(item => {
+      if (item.current_remaining <= 0) {
+        return { ...item, selected: false, remove_qty: '', in_hand_qty: '' }
+      }
+      return {
+        ...item,
+        selected: true,
+        remove_qty: String(item.current_remaining),
+        in_hand_qty: '0'
+      }
+    }))
+  }
+
+  const bulkRemoveSelectedCount = bulkRemoveEntries.filter(e => e.selected && parseFloat(e.remove_qty) > 0).length
+
+  const handleBulkRemoveSubmit = async () => {
+    const selected = bulkRemoveEntries.filter(e => e.selected && parseFloat(e.remove_qty) > 0)
+    if (selected.length === 0) {
+      return toast.error('Please enter Remove Qty or In Hand Qty for at least one item')
+    }
+    for (const item of selected) {
+      const rq = parseFloat(item.remove_qty)
+      if (isNaN(rq) || rq <= 0) {
+        return toast.error(`Invalid remove quantity for ${item.name}`)
+      }
+      if (rq > item.current_remaining + 0.0001) {
+        return toast.error(`Remove quantity (${rq}) exceeds remaining stock (${item.current_remaining}) for ${item.name}`)
+      }
+    }
+
+    setSaving(true)
+    try {
+      const payload = selected.map(e => ({
+        stock_id: e.stock_id,
+        quantity: parseFloat(e.remove_qty),
+        reason: bulkRemoveReason
+      }))
+      const res = await axios.post('/api/stock/bulk-minus', { entries: payload, reason: bulkRemoveReason })
+      toast.success(res.data?.message || `Removed stock for ${res.data.count} item(s)`)
+      setIsBulkRemoveModalOpen(false)
+      await loadData()
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Failed to remove remaining stock')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const bulkDailySelectedCount = bulkDailyEntries.filter(e => e.selected && parseFloat(e.quantity) > 0).length
 
   // ==========================================
@@ -636,6 +774,17 @@ export default function StockManagement() {
             <Database size={18} /> Bulk Add Daily Stock
           </button>
 
+          {/* Remove Remaining Stock (Bulk Minus / In-Hand) */}
+          {canMinusStock && (
+            <button 
+              className="btn btn-primary" 
+              style={{ background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)', color: 'white', border: 'none', boxShadow: '0 4px 12px rgba(239, 68, 68, 0.25)' }} 
+              onClick={openBulkRemoveModal}
+            >
+              <MinusCircle size={18} /> Remove Remaining Stock
+            </button>
+          )}
+
           {/* Bulk Add New Items (Orange - Screenshot 1) */}
           <button 
             className="btn btn-primary" 
@@ -789,8 +938,12 @@ export default function StockManagement() {
                         <td style={{ textAlign: 'right' }}>
                             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                               <button className="btn btn-sm btn-secondary" title="Edit Item Details" onClick={() => handleOpenModal(item)}><Settings size={14} /></button>
-                              <button className="btn btn-sm" style={{ background: '#ff9800', color: 'white', border: 'none' }} title="Deduct Waste / Minus" onClick={() => openMinusModal(item)}><MinusCircle size={14} /></button>
-                              <button className="btn btn-sm btn-danger" title="Delete Item" onClick={() => handleDelete(item.id)}><Trash2 size={14} /></button>
+                              {canMinusStock && (
+                                <button className="btn btn-sm" style={{ background: '#ff9800', color: 'white', border: 'none' }} title="Deduct Waste / Minus" onClick={() => openMinusModal(item)}><MinusCircle size={14} /></button>
+                              )}
+                              {isAdminOrDev && (
+                                <button className="btn btn-sm btn-danger" title="Delete Item" onClick={() => handleDelete(item.id)}><Trash2 size={14} /></button>
+                              )}
                             </div>
                         </td>
                       </tr>
@@ -1230,6 +1383,163 @@ export default function StockManagement() {
                 disabled={saving || bulkDailySelectedCount === 0}
               >
                 {saving ? 'Saving...' : `Save ${bulkDailySelectedCount} Selected Item(s)`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* BULK REMOVE REMAINING STOCK MODAL                              */}
+      {/* ============================================================== */}
+      {isBulkRemoveModalOpen && (
+        <div className="modal-overlay" onClick={e => { if (e.target.classList.contains('modal-overlay')) setIsBulkRemoveModalOpen(false) }}>
+          <div className="modal-bulk-container">
+            {/* Red Gradient Header */}
+            <div className="modal-header-purple" style={{ background: 'linear-gradient(135deg, #ef4444 0%, #b91c1c 100%)' }}>
+              <div className="modal-header-title">
+                <MinusCircle size={22} color="white" />
+                <span>Remove Remaining Stock (Bulk)</span>
+              </div>
+              <button className="modal-close-translucent" onClick={() => setIsBulkRemoveModalOpen(false)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Sub-bar with Reason & Zero All button */}
+            <div className="bulk-subbar">
+              <div className="bulk-subbar-left" style={{ flex: 1, gap: 10 }}>
+                <span style={{ fontWeight: 700, fontSize: 13, color: '#dc2626', whiteSpace: 'nowrap' }}>Reason:</span>
+                <input
+                  type="text"
+                  className="form-control"
+                  style={{ maxWidth: 280, fontSize: 12, padding: '5px 10px' }}
+                  placeholder="e.g. End of day count, Spoilage, Usage"
+                  value={bulkRemoveReason}
+                  onChange={e => setBulkRemoveReason(e.target.value)}
+                />
+                <button
+                  type="button"
+                  onClick={handleFillZeroAllBulkRemove}
+                  disabled={!bulkRemoveEntries.some(e => e.current_remaining > 0)}
+                  style={{
+                    background: '#fee2e2',
+                    color: '#dc2626',
+                    border: '1px solid #fca5a5',
+                    borderRadius: 8,
+                    padding: '6px 12px',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    whiteSpace: 'nowrap'
+                  }}
+                  title="Auto-fill all remaining stock to Remove Qty and set In Hand to 0"
+                >
+                  <MinusCircle size={14} /> Remove All / Zero All
+                </button>
+              </div>
+              <div className="bulk-subbar-hint">
+                Enter either <strong>Remove Qty (-)</strong> or <strong>In Hand Qty</strong> (both auto-sync)
+              </div>
+            </div>
+
+            {/* Scrollable Table */}
+            <div className="bulk-table-wrap">
+              <table className="bulk-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 60, textAlign: 'center' }}>
+                      <input
+                        type="checkbox"
+                        checked={bulkRemoveEntries.length > 0 && bulkRemoveEntries.every(r => r.selected)}
+                        onChange={e => toggleSelectAllBulkRemove(e.target.checked)}
+                        style={{ cursor: 'pointer', width: 16, height: 16 }}
+                      />
+                    </th>
+                    <th>STOCK ITEM</th>
+                    <th style={{ width: 120 }}>REMAINING</th>
+                    <th style={{ width: 155 }}>REMOVE QTY (-)</th>
+                    <th style={{ width: 155 }}>IN HAND QTY</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bulkRemoveEntries.map(entry => {
+                    const rq = parseFloat(entry.remove_qty) || 0
+                    const isInvalid = rq > entry.current_remaining + 0.0001
+                    return (
+                      <tr key={entry.stock_id} style={entry.current_remaining <= 0 ? { opacity: 0.55 } : {}}>
+                        <td style={{ textAlign: 'center' }}>
+                          <input
+                            type="checkbox"
+                            checked={entry.selected}
+                            disabled={entry.current_remaining <= 0}
+                            onChange={() => toggleBulkRemoveSelect(entry.stock_id)}
+                            style={{ cursor: entry.current_remaining <= 0 ? 'not-allowed' : 'pointer', width: 16, height: 16 }}
+                          />
+                        </td>
+                        <td style={{ fontWeight: 600, color: '#1e293b' }}>
+                          {entry.name} <span style={{ color: '#64748b', fontWeight: 400 }}>({entry.unit})</span>
+                        </td>
+                        <td style={{ fontWeight: 700, color: entry.current_remaining > 0 ? '#0f172a' : '#dc2626' }}>
+                          {Number(entry.current_remaining).toFixed(2)} {entry.unit}
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            max={entry.current_remaining}
+                            disabled={entry.current_remaining <= 0}
+                            className="bulk-input"
+                            style={isInvalid ? { borderColor: '#dc2626', background: '#fef2f2' } : {}}
+                            placeholder={`- 0 ${entry.unit}`}
+                            value={entry.remove_qty}
+                            onChange={e => handleBulkRemoveChange(entry.stock_id, 'remove_qty', e.target.value)}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            max={entry.current_remaining}
+                            disabled={entry.current_remaining <= 0}
+                            className="bulk-input"
+                            placeholder={`In hand (${entry.unit})`}
+                            value={entry.in_hand_qty}
+                            onChange={e => handleBulkRemoveChange(entry.stock_id, 'in_hand_qty', e.target.value)}
+                          />
+                        </td>
+                      </tr>
+                    )
+                  })}
+                  {bulkRemoveEntries.length === 0 && (
+                    <tr>
+                      <td colSpan={5} style={{ textAlign: 'center', padding: 30, color: 'var(--text-muted)' }}>
+                        No stock items available.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Footer */}
+            <div className="bulk-footer">
+              <button type="button" className="btn btn-secondary" onClick={() => setIsBulkRemoveModalOpen(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-bulk-save-purple"
+                style={{ background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)' }}
+                onClick={handleBulkRemoveSubmit}
+                disabled={saving || bulkRemoveSelectedCount === 0}
+              >
+                {saving ? 'Removing...' : `Remove Stock (${bulkRemoveSelectedCount} Selected)`}
               </button>
             </div>
           </div>

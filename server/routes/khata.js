@@ -110,8 +110,8 @@ router.get('/customers/:id', async (req, res) => {
   }
 });
 
-// POST register new Khata customer
-router.post('/customers', async (req, res) => {
+// POST register new Khata customer (Admin / Developer only)
+router.post('/customers', isAdmin, async (req, res) => {
   const { name, phone, address, notes, default_discount, status = 'Active', discount_mode = 'none', discount_package_id } = req.body;
 
   if (!name || !name.trim()) return res.status(400).json({ error: 'Customer Name is required' });
@@ -143,8 +143,8 @@ router.post('/customers', async (req, res) => {
   }
 });
 
-// PUT update customer details
-router.put('/customers/:id', async (req, res) => {
+// PUT update customer details (Admin / Developer only)
+router.put('/customers/:id', isAdmin, async (req, res) => {
   const { id } = req.params;
   const { name, phone, address, notes, default_discount, status, discount_mode, discount_package_id } = req.body;
 
