@@ -41,6 +41,12 @@
     "asarUnpack": [
       "server/**/*"
     ],
+    "extraResources": [
+      {
+        "from": "server/node_modules",
+        "to": "app.asar.unpacked/server/node_modules"
+      }
+    ],
     "win": {
       "signAndEditExecutable": false,
       "target": [

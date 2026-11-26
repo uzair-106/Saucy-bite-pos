@@ -71,6 +71,14 @@ foreach ($cand in $PgInstallerCandidates) {
 # 4. Populate /app-files
 Copy-Item -Path (Join-Path $UnpackedDir "*") -Destination $AppFilesDir -Recurse -Force
 
+# Ensure server/node_modules is present inside app.asar.unpacked/server (electron-builder omits subproject node_modules)
+$ServerNodeModulesSrc = Join-Path $RootDir "server\node_modules"
+$ServerNodeModulesDst = Join-Path $AppFilesDir "resources\app.asar.unpacked\server\node_modules"
+if ((Test-Path $ServerNodeModulesSrc) -and -not (Test-Path (Join-Path $ServerNodeModulesDst "dotenv"))) {
+  Write-Host "    Copying server/node_modules into packaged app..." -ForegroundColor Yellow
+  Copy-Item -Path $ServerNodeModulesSrc -Destination $ServerNodeModulesDst -Recurse -Force
+}
+
 # 5. Populate /configuration (.env seed + template + manual helper)
 $EnvTemplate = @"
 # Saucy Bite POS & ERP - Desktop Configuration
