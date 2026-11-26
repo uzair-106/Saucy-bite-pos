@@ -4,12 +4,14 @@ import {
   X, Filter, Phone, MapPin, Tag, ArrowRight, Printer, 
   DollarSign, Clock, Shield, Check, Copy, Users, Layers,
   ChevronRight, Calendar, AlertTriangle, FileSpreadsheet,
-  Wallet
+  Wallet, FileText
 } from 'lucide-react'
+import * as XLSX from 'xlsx'
 import toast from 'react-hot-toast'
 import axios from '../api'
 import { useAuth } from '../contexts/AuthContext'
 import { CURRENCY } from '../config'
+import { BRAND_NAME } from '../branding'
 import OrderDetailModal from '../components/OrderDetailModal'
 
 export default function Khata() {
@@ -237,8 +239,8 @@ export default function Khata() {
     setIsPaymentModalOpen(true)
   }
 
-  const handlePaymentSubmit = async (e) => {
-    e.preventDefault()
+  const handlePaymentSubmit = async (e, shouldPrint = false) => {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault()
     if (submittingPayment) return
 
     const payAmount = parseFloat(paymentForm.amount)
@@ -251,6 +253,7 @@ export default function Khata() {
       return toast.error(`Amount cannot exceed outstanding balance (Rs ${outstanding.toLocaleString()})`)
     }
 
+    const customerSnapshot = customerDetail
     setSubmittingPayment(true)
     try {
       const res = await axios.post(`/api/khata/customers/${selectedCustomerId}/payment`, {
@@ -260,6 +263,20 @@ export default function Khata() {
       toast.success(res.data.message || 'Payment recorded successfully!')
       setIsPaymentModalOpen(false)
       setPaymentForm({ amount: '', payment_method: 'Cash', notes: '', date: new Date().toISOString().slice(0, 10) })
+
+      if (shouldPrint && res.data?.transaction) {
+        const tx = res.data.transaction
+        const prevBal = res.data.previousBalance !== undefined ? parseFloat(res.data.previousBalance) : outstanding
+        const remBal = res.data.newBalance !== undefined ? parseFloat(res.data.newBalance) : parseFloat(tx.balance_after || 0)
+        printKhataPaymentReceipt({
+          customer: customerSnapshot,
+          transaction: tx,
+          previousBalance: prevBal,
+          paymentAmount: parseFloat(tx.amount || payAmount),
+          newBalance: remBal
+        })
+      }
+
       await openCustomerDetail(selectedCustomerId)
       await fetchCustomers()
     } catch (err) {
@@ -503,9 +520,485 @@ export default function Khata() {
     }
   }
 
-  // Print Statement Helper
+  // Print / PDF / Excel Helpers
+  const triggerHiddenIframePrint = (html) => {
+    const iframe = document.createElement('iframe')
+    iframe.style.position = 'fixed'
+    iframe.style.right = '0'
+    iframe.style.bottom = '0'
+    iframe.style.width = '0'
+    iframe.style.height = '0'
+    iframe.style.border = 'none'
+    document.body.appendChild(iframe)
+
+    try {
+      const doc = iframe.contentWindow.document
+      doc.open()
+      doc.write(html)
+      doc.close()
+      setTimeout(() => {
+        iframe.contentWindow.focus()
+        iframe.contentWindow.print()
+        setTimeout(() => {
+          if (document.body.contains(iframe)) document.body.removeChild(iframe)
+        }, 1200)
+      }, 400)
+    } catch (err) {
+      console.error('Print failed:', err)
+      toast.error('Failed to open print dialog')
+      if (document.body.contains(iframe)) document.body.removeChild(iframe)
+    }
+  }
+
+  const getTransactionMeta = (t) => {
+    const isCredit = t.type === 'Credit'
+    const isDebit = t.type === 'Debit' || t.type === 'Payment'
+    const isClearDues = isDebit && (t.notes || '').toLowerCase().startsWith('clear dues')
+    const txLabel = isCredit
+      ? `Order #${t.slip_number || t.order_id || '-'} Credit`
+      : isClearDues
+        ? 'Clear Dues'
+        : isDebit
+          ? 'Payment Received'
+          : (t.type || 'Adjustment')
+    const printLabel = isCredit
+      ? (t.first_item_name || `Ord#${t.slip_number || t.order_id || '-'}`)
+      : isClearDues
+        ? 'Clear Dues'
+        : isDebit
+          ? 'Payment Received'
+          : (t.type || 'Adjustment')
+    const shortLabel = isCredit
+      ? (t.first_item_name || `Ord#${t.slip_number || t.order_id || '-'}`)
+      : isClearDues
+        ? 'Clear'
+        : isDebit
+          ? 'Pay'
+          : 'Adj'
+    const typeLabel = isCredit ? 'Credit' : isDebit ? 'Debit' : (t.type || 'Adjustment')
+    return { isCredit, isDebit, isClearDues, txLabel, printLabel, shortLabel, typeLabel }
+  }
+
+  // Print Thermal Payment Receipt (Web & Electron + optional Network printer)
+  const printKhataPaymentReceipt = ({ customer, transaction, previousBalance, paymentAmount, newBalance }) => {
+    const txDate = transaction?.created_at ? new Date(transaction.created_at) : new Date()
+    const recBy = transaction?.recorded_by || user?.username || 'Staff'
+    const payMethod = transaction?.payment_method || 'Cash'
+    const refNo = transaction?.id ? `#${transaction.id}` : '-'
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8"/>
+  <title>${BRAND_NAME} Payment Receipt</title>
+  <style>
+    @page { size: 80mm auto; margin: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; background: #fff; color: #000; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; font-size: 11.5px; font-weight: 400; line-height: 1.4; }
+    .slip { width: 65mm; max-width: 65mm; padding: 3px 2mm 10px 1mm; overflow: hidden; }
+    .center { text-align: center; }
+    .brand { font-size: 16px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; }
+    .title { font-size: 12px; font-weight: 600; text-transform: uppercase; margin-top: 2px; }
+    .sub { font-size: 10.5px; font-weight: 400; color: #000; }
+    .div { border-top: 1px dashed #000; margin: 5px 0; }
+    .dot { border-top: 1px dotted #000; margin: 5px 0; }
+    .meta-line { font-size: 11px; margin: 1.5px 0; text-align: left; }
+    .meta-line strong { font-weight: 600; margin-right: 4px; }
+    .row { display: flex; justify-content: space-between; align-items: flex-start; padding: 2px 0; font-size: 11.5px; }
+    .row .lbl { flex: 1 1 auto; padding-right: 6px; text-align: left; font-weight: 400; }
+    .row .val { flex: 0 0 auto; text-align: right; font-weight: 600; white-space: nowrap; }
+    .row.total { border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 3.5px 0; margin: 3px 0; font-size: 12.5px; }
+    .row.total .lbl, .row.total .val { font-weight: 700; }
+    .confirm-msg { margin-top: 6px; font-size: 11px; font-weight: 600; text-align: center; }
+  </style>
+</head>
+<body>
+<div class="slip">
+  <div class="center">
+    <div class="brand">${BRAND_NAME}</div>
+    <div class="title">Khata Payment Receipt</div>
+    <div class="sub">${txDate.toLocaleDateString()} ${txDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+  </div>
+  <div class="div"></div>
+  <div class="meta-line"><strong>Customer:</strong> ${customer?.name || '-'}</div>
+  ${customer?.phone ? `<div class="meta-line"><strong>Phone:</strong> ${customer.phone}</div>` : ''}
+  <div class="meta-line"><strong>Receipt Ref:</strong> ${refNo}</div>
+  <div class="meta-line"><strong>Method:</strong> ${payMethod}</div>
+  <div class="meta-line"><strong>Recorded By:</strong> ${recBy}</div>
+  <div class="div"></div>
+  <div class="row">
+    <span class="lbl">Previous Outstanding Balance</span>
+    <span class="val">${CURRENCY}${Number(previousBalance || 0).toLocaleString()}</span>
+  </div>
+  <div class="row">
+    <span class="lbl">Payment Received Today</span>
+    <span class="val">${CURRENCY}${Number(paymentAmount || 0).toLocaleString()}</span>
+  </div>
+  <div class="row total">
+    <span class="lbl">Remaining Outstanding Balance</span>
+    <span class="val">${CURRENCY}${Number(newBalance || 0).toLocaleString()}</span>
+  </div>
+  <div class="dot"></div>
+  <div class="confirm-msg">Payment Received Successfully &ndash; Thank You!</div>
+</div>
+</body>
+</html>`
+
+    let printerCfg = { printer_type: 'usb' }
+    try {
+      const savedP = localStorage.getItem('printer_settings')
+      if (savedP) printerCfg = JSON.parse(savedP)
+    } catch (e) {}
+
+    if (printerCfg.printer_type === 'network' && printerCfg.printer_ip) {
+      const center = (str) => ' '.repeat(Math.max(0, Math.floor((32 - str.length) / 2))) + str
+      const row = (l, r) => l + ' '.repeat(Math.max(1, 32 - l.length - r.length)) + r
+      const lines = [
+        center(BRAND_NAME),
+        center('KHATA PAYMENT RECEIPT'),
+        center(`${txDate.toLocaleDateString()} ${txDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`),
+        '-'.repeat(32),
+        `Customer: ${customer?.name || '-'}`,
+        `Receipt Ref: ${refNo}`,
+        `Method: ${payMethod}`,
+        `Recorded By: ${recBy}`,
+        '-'.repeat(32),
+        row('Previous Balance:', `${CURRENCY}${Number(previousBalance || 0).toLocaleString()}`),
+        row('Payment Received:', `${CURRENCY}${Number(paymentAmount || 0).toLocaleString()}`),
+        row('Remaining Balance:', `${CURRENCY}${Number(newBalance || 0).toLocaleString()}`),
+        '-'.repeat(32),
+        center('Payment Received Successfully'),
+        center('Thank You!')
+      ]
+      axios.post('/api/settings/print/network', {
+        ip: printerCfg.printer_ip,
+        port: printerCfg.printer_port || 9100,
+        text: lines.join('\n')
+      }).catch(() => triggerHiddenIframePrint(html))
+    } else {
+      triggerHiddenIframePrint(html)
+    }
+  }
+
+  // Short-form thermal print for a single customer's Khata
   const handlePrintStatement = () => {
-    window.print()
+    if (!customerDetail) return
+    const now = new Date()
+    const rowsHtml = transactions.map(t => {
+      const { isCredit, shortLabel } = getTransactionMeta(t)
+      const d = new Date(t.created_at)
+      const shortDate = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`
+      const amtStr = `${isCredit ? '+' : '-'}${Math.round(Math.abs(parseFloat(t.amount || 0)))}`
+      const balStr = `${Math.round(parseFloat(t.balance_after || 0))}`
+      return `
+        <div class="t-row ${t.is_reversed ? 'rev' : ''}">
+          <span class="c-dt">${shortDate}</span>
+          <span class="c-tx">${shortLabel}${t.is_reversed ? '(R)' : ''}</span>
+          <span class="c-amt">${amtStr}</span>
+          <span class="c-bal">${balStr}</span>
+        </div>
+      `
+    }).join('')
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8"/>
+  <title>${BRAND_NAME} Khata Short Slip</title>
+  <style>
+    @page { size: 80mm auto; margin: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; background: #fff; color: #000; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; font-size: 11px; line-height: 1.35; }
+    .slip { width: 65mm; max-width: 65mm; padding: 3px 2mm 10px 1mm; overflow: hidden; }
+    .center { text-align: center; }
+    .title { font-size: 15px; font-weight: 700; text-transform: uppercase; }
+    .sub { font-size: 11px; font-weight: 500; color: #000; }
+    .div { border-top: 1px dashed #000; margin: 5px 0; }
+    .dot { border-top: 1px dotted #000; margin: 4px 0; }
+    .meta { text-align: left; font-size: 11px; margin: 2px 0; }
+    .sum-row { display: flex; justify-content: space-between; font-size: 11px; padding: 1.5px 0; }
+    .sum-row.bal { font-size: 13px; font-weight: 700; border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 3px 0; margin: 3px 0; }
+    .t-head, .t-row { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; padding: 2px 0; }
+    .t-head { font-weight: 700; border-bottom: 1px dotted #000; text-transform: uppercase; }
+    .t-row.rev { text-decoration: line-through; opacity: 0.6; }
+    .c-dt { width: 34px; flex: 0 0 34px; text-align: left; }
+    .c-tx { flex: 1 1 auto; text-align: left; padding-right: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .c-amt { width: 48px; flex: 0 0 48px; text-align: right; font-weight: 600; }
+    .c-bal { width: 48px; flex: 0 0 48px; text-align: right; font-weight: 600; }
+  </style>
+</head>
+<body>
+<div class="slip">
+  <div class="center">
+    <div class="title">${BRAND_NAME}</div>
+    <div class="sub" style="font-weight:700;">KHATA SHORT SLIP</div>
+    <div class="sub">${now.toLocaleDateString()} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+  </div>
+  <div class="div"></div>
+  <div class="meta"><strong>Customer:</strong> ${customerDetail.name}</div>
+  <div class="meta"><strong>Phone:</strong> ${customerDetail.phone}</div>
+  <div class="div"></div>
+  <div class="sum-row"><span>Total Credit:</span><span>${CURRENCY}${Number(customerDetail.total_credit || 0).toLocaleString()}</span></div>
+  <div class="sum-row"><span>Total Paid:</span><span>${CURRENCY}${Number(customerDetail.total_paid || 0).toLocaleString()}</span></div>
+  <div class="sum-row bal"><span>BALANCE:</span><span>${CURRENCY}${Number(customerDetail.balance || 0).toLocaleString()}</span></div>
+  ${transactions.length > 0 ? `
+    <div class="t-head">
+      <span class="c-dt">Date</span>
+      <span class="c-tx">Desc</span>
+      <span class="c-amt">Amt</span>
+      <span class="c-bal">Bal</span>
+    </div>
+    ${rowsHtml}
+  ` : '<div class="center sub" style="padding:6px 0;">No transactions</div>'}
+  <div class="dot"></div>
+  <div class="center sub">Thank You!</div>
+</div>
+</body>
+</html>`
+    triggerHiddenIframePrint(html)
+  }
+
+  // Save to PDF (Full Customer Khata Statement)
+  const handleExportCustomerPDF = () => {
+    if (!customerDetail) return
+    const rowsHtml = transactions.map((t, idx) => {
+      const { isCredit, printLabel, typeLabel } = getTransactionMeta(t)
+      const badgeBg = isCredit ? '#fee2e2' : '#dcfce7'
+      const badgeColor = isCredit ? '#991b1b' : '#065f46'
+      return `
+        <tr style="${t.is_reversed ? 'opacity:0.55;text-decoration:line-through;' : ''}">
+          <td>${idx + 1}</td>
+          <td>${new Date(t.created_at).toLocaleString()}</td>
+          <td><strong>${printLabel}</strong></td>
+          <td><span style="padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;background:${badgeBg};color:${badgeColor};">${typeLabel}</span></td>
+          <td>${t.order_id ? `Order #${t.slip_number || t.order_id}` : '-'}</td>
+          <td style="font-weight:700;color:${isCredit ? '#dc2626' : '#16a34a'};">${isCredit ? '+' : '-'}${CURRENCY}${Number(Math.abs(t.amount)).toLocaleString()}</td>
+          <td style="font-weight:700;">${CURRENCY}${Number(t.balance_after).toLocaleString()}</td>
+          <td>${t.payment_method || 'Cash'}</td>
+          <td>${t.notes || '-'}${t.is_reversed ? ` (Reversed: ${t.reversal_reason})` : ''}</td>
+          <td>${t.recorded_by || 'Staff'}</td>
+        </tr>
+      `
+    }).join('')
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8"/>
+  <title>${BRAND_NAME} - ${customerDetail.name} Khata Statement</title>
+  <style>
+    @page { size: A4; margin: 12mm; }
+    body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; color: #1e293b; margin: 0; padding: 10px; }
+    h2 { text-align: center; margin: 0 0 4px 0; color: #0f172a; }
+    .subtitle { text-align: center; font-size: 12px; color: #64748b; margin-bottom: 16px; }
+    .info-grid { display: flex; gap: 12px; margin-bottom: 16px; }
+    .box { flex: 1; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; background: #f8fafc; }
+    .box-lbl { font-size: 11px; color: #64748b; text-transform: uppercase; font-weight: 600; }
+    .box-val { font-size: 17px; font-weight: 800; margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 700; color: #334155; }
+    .footer { margin-top: 16px; text-align: right; font-size: 11px; color: #64748b; }
+  </style>
+</head>
+<body>
+  <h2>${BRAND_NAME} — Full Khata Statement</h2>
+  <div class="subtitle">Customer: <strong>${customerDetail.name}</strong> (${customerDetail.phone}) ${customerDetail.address ? `| ${customerDetail.address}` : ''} | Generated: ${new Date().toLocaleString()}</div>
+  <div class="info-grid">
+    <div class="box"><div class="box-lbl">Total Credit</div><div class="box-val">${CURRENCY}${Number(customerDetail.total_credit || 0).toLocaleString()}</div></div>
+    <div class="box"><div class="box-lbl">Payments Received</div><div class="box-val" style="color:#16a34a;">${CURRENCY}${Number(customerDetail.total_paid || 0).toLocaleString()}</div></div>
+    <div class="box"><div class="box-lbl">Remaining Balance</div><div class="box-val" style="color:${parseFloat(customerDetail.balance) > 0 ? '#dc2626' : '#16a34a'};">${CURRENCY}${Number(customerDetail.balance || 0).toLocaleString()}</div></div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>Date & Time</th><th>Transaction</th><th>Type</th><th>Order #</th>
+        <th>Amount</th><th>Balance</th><th>Method</th><th>Notes</th><th>Recorded By</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rowsHtml || '<tr><td colspan="10" style="text-align:center;padding:18px;color:#64748b;">No transactions found.</td></tr>'}
+    </tbody>
+  </table>
+  <div class="footer">Total Records: ${transactions.length} | ${BRAND_NAME}</div>
+</body>
+</html>`
+    triggerHiddenIframePrint(html)
+  }
+
+  // Export Excel (Full Customer Khata Statement)
+  const handleExportCustomerExcel = () => {
+    if (!customerDetail) return
+    const rows = transactions.map((t, idx) => {
+      const { isCredit, txLabel, typeLabel } = getTransactionMeta(t)
+      return {
+        'Sr.': idx + 1,
+        'Date & Time': new Date(t.created_at).toLocaleString(),
+        'Transaction': txLabel,
+        'Type': typeLabel,
+        'Order #': t.order_id ? `Order #${t.slip_number || t.order_id}` : '-',
+        'Amount (Rs)': (isCredit ? 1 : -1) * Math.abs(parseFloat(t.amount || 0)),
+        'Balance After (Rs)': parseFloat(t.balance_after || 0),
+        'Payment Method': t.payment_method || 'Cash',
+        'Notes': t.notes || '-',
+        'Recorded By': t.recorded_by || 'Staff',
+        'Status': t.is_reversed ? `Reversed (${t.reversal_reason || ''})` : 'Active'
+      }
+    })
+    rows.push({
+      'Sr.': '',
+      'Date & Time': 'SUMMARY',
+      'Transaction': customerDetail.name,
+      'Type': customerDetail.phone,
+      'Order #': `Total Credit: ${parseFloat(customerDetail.total_credit || 0)}`,
+      'Amount (Rs)': `Total Paid: ${parseFloat(customerDetail.total_paid || 0)}`,
+      'Balance After (Rs)': parseFloat(customerDetail.balance || 0),
+      'Payment Method': '',
+      'Notes': 'Remaining Outstanding Balance',
+      'Recorded By': '',
+      'Status': ''
+    })
+    const ws = XLSX.utils.json_to_sheet(rows)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Khata Ledger')
+    const safeName = customerDetail.name.replace(/[^a-z0-9]/gi, '_')
+    XLSX.writeFile(wb, `${BRAND_NAME}-Khata-${safeName}-${new Date().toISOString().split('T')[0]}.xlsx`)
+    toast.success('Khata ledger exported to Excel!')
+  }
+
+  // Full Khata (All Customers) — Short Print, PDF, Excel
+  const handlePrintAllCustomersShort = () => {
+    const now = new Date()
+    const totalCredit = customers.reduce((s, c) => s + parseFloat(c.total_credit || 0), 0)
+    const totalPaid = customers.reduce((s, c) => s + parseFloat(c.total_paid || 0), 0)
+    const totalBal = customers.reduce((s, c) => s + parseFloat(c.balance || 0), 0)
+    const rowsHtml = customers.map(c => `
+      <div class="row">
+        <span class="c-name">${c.name}</span>
+        <span class="c-bal">${CURRENCY}${Math.round(parseFloat(c.balance || 0)).toLocaleString()}</span>
+      </div>
+    `).join('')
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8"/>
+  <title>${BRAND_NAME} Full Khata Short Print</title>
+  <style>
+    @page { size: 80mm auto; margin: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; font-size: 11px; color: #000; background: #fff; }
+    .slip { width: 65mm; max-width: 65mm; padding: 3px 2mm 10px 1mm; overflow: hidden; }
+    .center { text-align: center; }
+    .title { font-size: 15px; font-weight: 700; text-transform: uppercase; }
+    .sub { font-size: 11px; font-weight: 500; }
+    .div { border-top: 1px dashed #000; margin: 5px 0; }
+    .row { display: flex; justify-content: space-between; padding: 2px 0; font-size: 11px; }
+    .row.head { font-weight: 700; border-bottom: 1px dotted #000; text-transform: uppercase; }
+    .row.tot { font-size: 12.5px; font-weight: 700; border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 3px 0; margin: 3px 0; }
+    .c-name { flex: 1 1 auto; padding-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .c-bal { flex: 0 0 auto; font-weight: 600; text-align: right; }
+  </style>
+</head>
+<body>
+<div class="slip">
+  <div class="center">
+    <div class="title">${BRAND_NAME}</div>
+    <div class="sub" style="font-weight:700;">FULL KHATA SUMMARY</div>
+    <div class="sub">${now.toLocaleDateString()} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+  </div>
+  <div class="div"></div>
+  <div class="row"><span>Customers:</span><span>${customers.length}</span></div>
+  <div class="row"><span>Total Credit:</span><span>${CURRENCY}${Math.round(totalCredit).toLocaleString()}</span></div>
+  <div class="row"><span>Total Paid:</span><span>${CURRENCY}${Math.round(totalPaid).toLocaleString()}</span></div>
+  <div class="row tot"><span>TOTAL DUES:</span><span>${CURRENCY}${Math.round(totalBal).toLocaleString()}</span></div>
+  <div class="row head"><span class="c-name">Customer</span><span class="c-bal">Balance</span></div>
+  ${rowsHtml || '<div class="center sub" style="padding:6px 0;">No customers</div>'}
+  <div class="div"></div>
+  <div class="center sub">End of Khata Summary</div>
+</div>
+</body>
+</html>`
+    triggerHiddenIframePrint(html)
+  }
+
+  const handleExportAllCustomersPDF = () => {
+    const totalCredit = customers.reduce((s, c) => s + parseFloat(c.total_credit || 0), 0)
+    const totalPaid = customers.reduce((s, c) => s + parseFloat(c.total_paid || 0), 0)
+    const totalBal = customers.reduce((s, c) => s + parseFloat(c.balance || 0), 0)
+    const rowsHtml = customers.map((c, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        <td><strong>${c.name}</strong></td>
+        <td>${c.phone}</td>
+        <td>${c.address || '-'}</td>
+        <td>${CURRENCY}${Number(c.total_credit || 0).toLocaleString()}</td>
+        <td style="color:#16a34a;">${CURRENCY}${Number(c.total_paid || 0).toLocaleString()}</td>
+        <td style="font-weight:700;color:${parseFloat(c.balance) > 0 ? '#dc2626' : '#16a34a'};">${CURRENCY}${Number(c.balance || 0).toLocaleString()}</td>
+        <td>${c.status}</td>
+      </tr>
+    `).join('')
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8"/>
+  <title>${BRAND_NAME} - Full Khata Report</title>
+  <style>
+    @page { size: A4; margin: 12mm; }
+    body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; color: #1e293b; margin: 0; padding: 10px; }
+    h2 { text-align: center; margin: 0 0 4px 0; }
+    .subtitle { text-align: center; font-size: 12px; color: #64748b; margin-bottom: 16px; }
+    .info-grid { display: flex; gap: 12px; margin-bottom: 16px; }
+    .box { flex: 1; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; background: #f8fafc; }
+    .box-lbl { font-size: 11px; color: #64748b; text-transform: uppercase; font-weight: 600; }
+    .box-val { font-size: 17px; font-weight: 800; margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 700; }
+    .footer { margin-top: 16px; text-align: right; font-size: 11px; color: #64748b; }
+  </style>
+</head>
+<body>
+  <h2>${BRAND_NAME} — Full Khata Customer Report</h2>
+  <div class="subtitle">Generated: ${new Date().toLocaleString()} | Total Customers: ${customers.length}</div>
+  <div class="info-grid">
+    <div class="box"><div class="box-lbl">Total Credit</div><div class="box-val">${CURRENCY}${totalCredit.toLocaleString()}</div></div>
+    <div class="box"><div class="box-lbl">Total Received</div><div class="box-val" style="color:#16a34a;">${CURRENCY}${totalPaid.toLocaleString()}</div></div>
+    <div class="box"><div class="box-lbl">Total Outstanding</div><div class="box-val" style="color:${totalBal > 0 ? '#dc2626' : '#16a34a'};">${CURRENCY}${totalBal.toLocaleString()}</div></div>
+  </div>
+  <table>
+    <thead>
+      <tr><th>#</th><th>Customer Name</th><th>Phone</th><th>Address</th><th>Total Credit</th><th>Total Paid</th><th>Balance</th><th>Status</th></tr>
+    </thead>
+    <tbody>
+      ${rowsHtml || '<tr><td colspan="8" style="text-align:center;padding:20px;color:#64748b;">No customers found.</td></tr>'}
+    </tbody>
+  </table>
+  <div class="footer">${BRAND_NAME}</div>
+</body>
+</html>`
+    triggerHiddenIframePrint(html)
+  }
+
+  const handleExportAllCustomersExcel = () => {
+    const rows = customers.map((c, idx) => ({
+      'Sr.': idx + 1,
+      'Customer Name': c.name,
+      'Mobile Number': c.phone,
+      'Address': c.address || '-',
+      'Total Credit (Rs)': parseFloat(c.total_credit || 0),
+      'Total Paid (Rs)': parseFloat(c.total_paid || 0),
+      'Outstanding Balance (Rs)': parseFloat(c.balance || 0),
+      'Status': c.status
+    }))
+    const ws = XLSX.utils.json_to_sheet(rows)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Full Khata')
+    XLSX.writeFile(wb, `${BRAND_NAME}-Full-Khata-${new Date().toISOString().split('T')[0]}.xlsx`)
+    toast.success('Full Khata exported to Excel!')
   }
 
   return (
@@ -521,11 +1014,22 @@ export default function Khata() {
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {activeTab === 'customers' && (
-            <button className="btn btn-primary" onClick={handleOpenAddCustomer}>
-              <Plus size={16} /> Register Khata Customer
-            </button>
+            <>
+              <button className="btn btn-secondary btn-sm" onClick={handlePrintAllCustomersShort} title="Print Short Khata Summary">
+                <Printer size={15} /> Print (Short)
+              </button>
+              <button className="btn btn-secondary btn-sm" onClick={handleExportAllCustomersPDF} title="Save Full Khata to PDF">
+                <FileText size={15} /> Save PDF
+              </button>
+              <button className="btn btn-secondary btn-sm" onClick={handleExportAllCustomersExcel} title="Export Full Khata to Excel">
+                <FileSpreadsheet size={15} /> Excel
+              </button>
+              <button className="btn btn-primary" onClick={handleOpenAddCustomer}>
+                <Plus size={16} /> Register Khata Customer
+              </button>
+            </>
           )}
           {activeTab === 'packages' && isAdminOrDev && (
             <button className="btn btn-primary" onClick={handleOpenAddPackage}>
@@ -845,13 +1349,32 @@ export default function Khata() {
                   <CheckCircle2 size={16} /> Clear All Dues
                 </button>
               </div>
-              <button 
-                className="btn btn-secondary"
-                style={{ justifyContent: 'center' }}
-                onClick={handlePrintStatement}
-              >
-                <Printer size={16} /> Print Customer Statement
-              </button>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button 
+                  className="btn btn-secondary btn-sm"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  onClick={handlePrintStatement}
+                  title="Print compact short-form thermal slip"
+                >
+                  <Printer size={15} /> Print (Short)
+                </button>
+                <button 
+                  className="btn btn-secondary btn-sm"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  onClick={handleExportCustomerPDF}
+                  title="Save full Khata statement to PDF"
+                >
+                  <FileText size={15} /> PDF
+                </button>
+                <button 
+                  className="btn btn-secondary btn-sm"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  onClick={handleExportCustomerExcel}
+                  title="Export full Khata ledger to Excel"
+                >
+                  <FileSpreadsheet size={15} /> Excel
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1260,7 +1783,7 @@ export default function Khata() {
                 />
               </div>
 
-              <div className="modal-footer" style={{ borderTop: 'none', padding: 0 }}>
+              <div className="modal-footer" style={{ borderTop: 'none', padding: 0, display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                 <button type="button" className="btn btn-secondary" disabled={submittingPayment} onClick={() => setIsPaymentModalOpen(false)}>Cancel</button>
                 <button 
                   type="submit" 
@@ -1269,6 +1792,15 @@ export default function Khata() {
                   disabled={submittingPayment || parseFloat(paymentForm.amount) > parseFloat(customerDetail?.balance || 0)}
                 >
                   {submittingPayment ? 'Saving...' : 'Save Payment'}
+                </button>
+                <button 
+                  type="button" 
+                  className="btn btn-primary" 
+                  style={{ background: '#0ea5e9', borderColor: '#0ea5e9', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  disabled={submittingPayment || parseFloat(paymentForm.amount) > parseFloat(customerDetail?.balance || 0)}
+                  onClick={(e) => handlePaymentSubmit(e, true)}
+                >
+                  <Printer size={15} /> {submittingPayment ? 'Saving...' : 'Save and Print'}
                 </button>
               </div>
             </form>

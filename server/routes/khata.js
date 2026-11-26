@@ -229,7 +229,8 @@ router.get('/customers/:id/transactions', async (req, res) => {
   try {
     const query = `
       SELECT t.*, o.slip_number, o.grand_total as order_total, o.created_at as order_date,
-             o.status as order_status
+             o.status as order_status,
+             (SELECT oi.item_name FROM order_items oi WHERE oi.order_id = t.order_id ORDER BY oi.id ASC LIMIT 1) as first_item_name
       FROM khata_transactions t
       LEFT JOIN orders o ON t.order_id = o.id
       WHERE ${whereClauses.join(' AND ')}
@@ -331,6 +332,7 @@ router.post('/customers/:id/payment', async (req, res) => {
       success: true,
       message: `Payment of Rs ${payAmount.toFixed(2)} recorded successfully!`,
       transaction: transRes.rows[0],
+      previousBalance: currentBalance,
       newBalance
     });
   } catch (err) {

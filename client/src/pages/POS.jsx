@@ -33,7 +33,9 @@ import {
   Settings as SettingsIcon,
   GripVertical,
   BookOpen,
-  Lock
+  Lock,
+  Save,
+  Bookmark
 } from 'lucide-react'
 import {
   savePendingOrder,
@@ -105,6 +107,11 @@ export default function POS() {
   const [showAddCategory, setShowAddCategory] = useState(false)
   const [processing, setProcessing] = useState(false)
   const [activeAction, setActiveAction] = useState(null)
+  const [savedOrders, setSavedOrders] = useState([])
+  const [savingOrder, setSavingOrder] = useState(false)
+  const [isSavedOrdersModalOpen, setIsSavedOrdersModalOpen] = useState(false)
+  const [resumingConflictOrder, setResumingConflictOrder] = useState(null)
+  const [resumingOrderId, setResumingOrderId] = useState(null)
   const [posSettings, setPosSettings] = useState(() => {
     try {
       const saved = localStorage.getItem('pos_discount_settings')
@@ -188,6 +195,138 @@ export default function POS() {
       })
       .catch(() => {})
   }, [])
+
+  const fetchSavedOrders = useCallback(async () => {
+    if (!user) return
+    try {
+      const res = await axios.get('/api/saved-orders')
+      setSavedOrders(Array.isArray(res.data) ? res.data : [])
+    } catch (err) {
+      console.warn('Could not load saved orders:', err.message)
+    }
+  }, [user])
+
+  useEffect(() => {
+    fetchSavedOrders()
+  }, [fetchSavedOrders])
+
+  const saveCurrentCartToDraft = async () => {
+    const idemKey = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `saved-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+
+    const res = await axios.post('/api/saved-orders', {
+      items: cart,
+      customer_info: customerInfo,
+      discount_mode: discountMode,
+      discount_val: discountVal,
+      payment_method: paymentMethod,
+      hold_payment_method: holdPaymentMethod,
+      selected_khata_customer: selectedKhataCustomer,
+      total_amount: total,
+      idempotency_key: idemKey
+    })
+    return res.data
+  }
+
+  const handleSaveOrder = async () => {
+    if (cart.length === 0) return toast.error('Cart is empty!')
+    if (savingOrder) return
+
+    setSavingOrder(true)
+    try {
+      const data = await saveCurrentCartToDraft()
+      toast.success(data.message || 'Order saved to drafts!')
+      // Clear active cart only after backend confirms successful save
+      clearCart()
+      setDiscountVal('')
+      setDiscountMode('percent')
+      setSelectedKhataCustomer(null)
+      setCalculatedDiscountDetails(null)
+      setPaymentMethod('Cash')
+      setHoldPaymentMethod('Cash')
+      setEditingOrderId(null)
+      await fetchSavedOrders()
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Failed to save order')
+    } finally {
+      setSavingOrder(false)
+    }
+  }
+
+  const performResumeSavedOrder = async (savedOrder) => {
+    if (!savedOrder || resumingOrderId) return
+    setResumingOrderId(savedOrder.id)
+    try {
+      const res = await axios.post(`/api/saved-orders/${savedOrder.id}/resume`)
+      const d = res.data?.savedOrder || savedOrder
+      const restoredItems = Array.isArray(d.items) ? d.items : []
+      const restoredCust = d.customer_info || {}
+
+      setCart(restoredItems)
+      setCustomerInfo({
+        name: restoredCust.name || '',
+        phone: restoredCust.phone || '',
+        address: restoredCust.address || '',
+        discount: restoredCust.discount || '',
+        orderType: restoredCust.orderType || 'Dine-in',
+        tableNumber: restoredCust.tableNumber || '',
+        orderTaker: restoredCust.orderTaker || user?.username || user?.name || '',
+        deliveryBoy: restoredCust.deliveryBoy || '',
+        orderNote: restoredCust.orderNote || ''
+      })
+      setDiscountMode(d.discount_mode || 'percent')
+      setDiscountVal(d.discount_val !== undefined && d.discount_val !== null ? String(d.discount_val) : '')
+      setPaymentMethod(d.payment_method || 'Cash')
+      setHoldPaymentMethod(d.hold_payment_method || 'Cash')
+      setSelectedKhataCustomer(d.selected_khata_customer || null)
+      setEditingOrderId(null)
+
+      setSavedOrders(prev => prev.filter(o => o.id !== savedOrder.id))
+      setResumingConflictOrder(null)
+      setIsSavedOrdersModalOpen(false)
+      setIsCartOpen(true)
+      toast.success(`Resumed ${d.reference_no || 'saved order'}`)
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Failed to resume saved order')
+    } finally {
+      setResumingOrderId(null)
+    }
+  }
+
+  const handleSelectSavedOrder = (savedOrder) => {
+    if (cart.length > 0) {
+      setResumingConflictOrder(savedOrder)
+    } else {
+      performResumeSavedOrder(savedOrder)
+    }
+  }
+
+  const handleSaveCurrentAndResume = async () => {
+    if (!resumingConflictOrder || savingOrder || resumingOrderId) return
+    setSavingOrder(true)
+    try {
+      await saveCurrentCartToDraft()
+      await fetchSavedOrders()
+      await performResumeSavedOrder(resumingConflictOrder)
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Failed to save current cart')
+    } finally {
+      setSavingOrder(false)
+    }
+  }
+
+  const handleDeleteSavedOrder = async (e, savedOrder) => {
+    e.stopPropagation()
+    if (!window.confirm(`Delete ${savedOrder.reference_no}? This cannot be undone.`)) return
+    try {
+      const res = await axios.delete(`/api/saved-orders/${savedOrder.id}`)
+      setSavedOrders(prev => prev.filter(o => o.id !== savedOrder.id))
+      toast.success(res.data?.message || 'Saved order deleted')
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Failed to delete saved order')
+    }
+  }
 
   // --- Dine-In Table Management State ---
   const DEFAULT_TABLES = [
@@ -1858,7 +1997,7 @@ export default function POS() {
                 <ShoppingCart size={20} />
                 {editingOrderId ? <span style={{ color: 'var(--red)' }}>Editing Order #{editingOrderId}</span> : 'Cart'}
               </h3>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 {editingOrderId && (
                   <button
                     className="btn btn-secondary btn-sm"
@@ -1868,8 +2007,42 @@ export default function POS() {
                     Cancel Edit
                   </button>
                 )}
-                <span className="cart-count" style={{ marginRight: 45 }}>{cart.reduce((s, c) => s + c.qty, 0)} items</span>
-                <button onClick={() => setIsCartOpen(false)} style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', marginLeft: 8 }}>✕</button>
+                <button
+                  type="button"
+                  onClick={() => setIsSavedOrdersModalOpen(true)}
+                  title="Open Saved Orders"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    background: savedOrders.length > 0 ? '#eff6ff' : '#f1f5f9',
+                    color: savedOrders.length > 0 ? '#1d4ed8' : '#64748b',
+                    border: `1px solid ${savedOrders.length > 0 ? '#93c5fd' : '#e2e8f0'}`,
+                    borderRadius: 20,
+                    padding: '4px 9px',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Bookmark size={12} />
+                  <span>Saved</span>
+                  <span style={{
+                    background: savedOrders.length > 0 ? '#2563eb' : '#94a3b8',
+                    color: '#fff',
+                    borderRadius: 999,
+                    padding: '0 5px',
+                    fontSize: 10,
+                    fontWeight: 800,
+                    minWidth: 16,
+                    textAlign: 'center',
+                    lineHeight: '16px'
+                  }}>
+                    {savedOrders.length}
+                  </span>
+                </button>
+                <span className="cart-count" style={{ marginRight: 10 }}>{cart.reduce((s, c) => s + c.qty, 0)} items</span>
+                <button onClick={() => setIsCartOpen(false)} style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', marginLeft: 4 }}>✕</button>
               </div>
             </div>
 
@@ -1918,8 +2091,48 @@ export default function POS() {
             </div>
 
             {cart.length > 0 && (
-              <div style={{ padding: '0 20px', display: 'flex', justifyContent: 'flex-end', marginBottom: '8px' }}>
-                <button onClick={clearCart} style={{ background: '#fee2e2', color: '#ef4444', padding: '6px 16px', borderRadius: '20px', fontSize: '12px', fontWeight: 'bold', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <div style={{ padding: '0 20px', display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: '8px' }}>
+                <button
+                  type="button"
+                  onClick={handleSaveOrder}
+                  disabled={savingOrder}
+                  style={{
+                    flex: 1,
+                    background: '#eff6ff',
+                    color: '#2563eb',
+                    padding: '6px 14px',
+                    borderRadius: '20px',
+                    fontSize: '12px',
+                    fontWeight: 'bold',
+                    border: '1px solid #bfdbfe',
+                    cursor: savingOrder ? 'not-allowed' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px'
+                  }}
+                >
+                  <Save size={14} /> {savingOrder ? 'Saving...' : 'Save Order'}
+                </button>
+                <button
+                  type="button"
+                  onClick={clearCart}
+                  style={{
+                    flex: 1,
+                    background: '#fee2e2',
+                    color: '#ef4444',
+                    padding: '6px 14px',
+                    borderRadius: '20px',
+                    fontSize: '12px',
+                    fontWeight: 'bold',
+                    border: 'none',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px'
+                  }}
+                >
                   <Trash2 size={14} /> Clear Cart
                 </button>
               </div>
@@ -3063,6 +3276,139 @@ export default function POS() {
               >
                 Save Arrangement & Changes
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Saved Orders Modal */}
+      {isSavedOrdersModalOpen && (
+        <div className="modal-overlay" onClick={e => { if (e.target.classList.contains('modal-overlay')) { setIsSavedOrdersModalOpen(false); setResumingConflictOrder(null); } }}>
+          <div className="modal" style={{ maxWidth: 580, maxHeight: '88vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
+                <Bookmark size={18} color="#2563eb" /> Saved Orders ({savedOrders.length})
+              </h3>
+              <button className="modal-close" onClick={() => { setIsSavedOrdersModalOpen(false); setResumingConflictOrder(null); }}>✕</button>
+            </div>
+
+            <div style={{ padding: 16, overflowY: 'auto', flex: 1 }}>
+              {resumingConflictOrder ? (
+                <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 10, padding: 16 }}>
+                  <h4 style={{ margin: '0 0 8px 0', color: '#92400e', fontSize: 15 }}>
+                    Active Cart Has Items
+                  </h4>
+                  <p style={{ fontSize: 13, color: '#78350f', margin: '0 0 14px 0', lineHeight: 1.5 }}>
+                    Your current cart already has <strong>{cart.reduce((s, c) => s + c.qty, 0)} item(s)</strong>. What would you like to do before resuming <strong>{resumingConflictOrder.reference_no}</strong>?
+                  </p>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={savingOrder || Boolean(resumingOrderId)}
+                      onClick={handleSaveCurrentAndResume}
+                      style={{ justifyContent: 'center', background: '#2563eb', borderColor: '#2563eb' }}
+                    >
+                      <Save size={15} /> {savingOrder ? 'Saving Current Cart...' : 'Save Current Cart & Resume Selected'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-warning"
+                      disabled={savingOrder || Boolean(resumingOrderId)}
+                      onClick={() => performResumeSavedOrder(resumingConflictOrder)}
+                      style={{ justifyContent: 'center' }}
+                    >
+                      Discard Current Cart & Resume Selected
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => setResumingConflictOrder(null)}
+                      style={{ justifyContent: 'center' }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : savedOrders.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '36px 16px', color: 'var(--text-muted)' }}>
+                  <Bookmark size={36} style={{ opacity: 0.35, marginBottom: 8 }} />
+                  <p style={{ margin: 0, fontWeight: 600 }}>No saved orders</p>
+                  <p style={{ fontSize: 12, marginTop: 4 }}>Use "Save Order" in the cart to temporarily hold an incomplete order.</p>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {savedOrders.map(so => {
+                    const soItems = Array.isArray(so.items) ? so.items : []
+                    const itemNames = soItems.map(it => `${it.name} (x${it.qty})`).join(', ')
+                    const cust = so.customer_info || {}
+                    return (
+                      <div
+                        key={so.id}
+                        onClick={() => handleSelectSavedOrder(so)}
+                        style={{
+                          border: '1px solid #e2e8f0',
+                          borderRadius: 10,
+                          padding: '12px 14px',
+                          background: '#fff',
+                          cursor: 'pointer',
+                          transition: 'border-color 0.15s, box-shadow 0.15s',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'flex-start',
+                          gap: 12
+                        }}
+                        title="Click to resume this saved order"
+                      >
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+                            <span style={{ fontWeight: 800, fontSize: 14, color: '#1d4ed8' }}>{so.reference_no}</span>
+                            <span className="badge badge-secondary" style={{ fontSize: 11 }}>{so.item_count} item(s)</span>
+                            {cust.orderType && (
+                              <span className="badge badge-info" style={{ fontSize: 11 }}>
+                                {cust.orderType}{cust.tableNumber ? ` • ${cust.tableNumber}` : ''}
+                              </span>
+                            )}
+                            {cust.name && (
+                              <span style={{ fontSize: 12, fontWeight: 600, color: '#334155' }}>• {cust.name}</span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: 12.5, color: '#334155', marginBottom: 4, wordBreak: 'break-word' }}>
+                            {itemNames || 'No items'}
+                          </div>
+                          <div style={{ fontSize: 11, color: '#64748b', display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <Clock size={12} /> {new Date(so.created_at).toLocaleString()}
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8, flexShrink: 0 }}>
+                          <span style={{ fontWeight: 800, fontSize: 15, color: 'var(--red)' }}>
+                            {CURRENCY}{parseFloat(so.total_amount || 0).toFixed(2)}
+                          </span>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-primary"
+                              disabled={resumingOrderId === so.id}
+                              onClick={(e) => { e.stopPropagation(); handleSelectSavedOrder(so); }}
+                            >
+                              {resumingOrderId === so.id ? 'Resuming...' : 'Resume'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-danger"
+                              title="Delete saved order"
+                              onClick={(e) => handleDeleteSavedOrder(e, so)}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>
