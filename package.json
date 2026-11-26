@@ -2,6 +2,7 @@
   "name": "pizza-shop-root",
   "version": "1.0.0",
   "private": true,
+  "main": "electron/main.js",
   "scripts": {
     "install:all": "npm install --prefix client && npm install --prefix server",
     "build:client": "npm run build --prefix client",
@@ -11,6 +12,58 @@
     "dev": "npm run dev:client",
     "start:server": "npm run start --prefix server",
     "lint:client": "npm run lint --prefix client",
-    "lint": "npm run lint:client"
+    "lint": "npm run lint:client",
+    "electron:dev": "electron .",
+    "dev:desktop": "npm run build:client && electron .",
+    "electron:build": "npm run build:client && electron-builder --win",
+    "bundle:zip": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-offline-bundle.ps1"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.aziboptic.saucybite.pos",
+    "productName": "Saucy Bite POS",
+    "directories": {
+      "output": "dist-electron"
+    },
+    "files": [
+      "electron/**/*",
+      "client/dist/**/*",
+      "server/**/*",
+      "!server/.env",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "server/**/*"
+    ],
+    "win": {
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "SaucyBitePOS-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "include": "installer/installer.nsh"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "YOUR_GITHUB_USERNAME",
+        "repo": "saucy-bite-pos"
+      }
+    ]
   }
 }

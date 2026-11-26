@@ -1,0 +1,228 @@
+const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const path = require('path');
+const { fork } = require('child_process');
+const http = require('http');
+const fs = require('fs');
+const { autoUpdater } = require('electron-updater');
+const { LicenseManager } = require('./licenseManager');
+
+let mainWindow = null;
+let serverProcess = null;
+let licenseManager = null;
+
+const BACKEND_PORT = process.env.PORT || 5000;
+const BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`;
+const isDev = !app.isPackaged;
+
+// Single-instance lock so two POS instances don't bind port 5000 simultaneously
+const gotTheLock = app.requestSingleInstanceLock();
+if (!gotTheLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+}
+
+function waitForBackend(timeoutMs = 20000) {
+  const start = Date.now();
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      const req = http.get(`${BACKEND_URL}/api/health`, (res) => {
+        if (res.statusCode === 200) return resolve();
+        retry();
+      });
+      req.on('error', retry);
+      req.setTimeout(1000, () => { req.destroy(); retry(); });
+    };
+    const retry = () => {
+      if (Date.now() - start > timeoutMs) {
+        return reject(new Error('Local Express backend failed to start within timeout.'));
+      }
+      setTimeout(check, 300);
+    };
+    check();
+  });
+}
+
+function startLocalBackend() {
+  const serverEntry = isDev
+    ? path.join(__dirname, '..', 'server', 'server.js')
+    : path.join(process.resourcesPath, 'app.asar.unpacked', 'server', 'server.js');
+
+  const fallbackEntry = path.join(__dirname, '..', 'server', 'server.js');
+  const targetEntry = fs.existsSync(serverEntry) ? serverEntry : fallbackEntry;
+
+  const userDataPath = app.getPath('userData');
+  const env = {
+    ...process.env,
+    PORT: String(BACKEND_PORT),
+    ELECTRON_DESKTOP: 'true',
+    USER_DATA_PATH: userDataPath,
+    DB_MODE: process.env.DB_MODE || 'local'
+  };
+  // Do NOT overwrite LOCAL_DATABASE_URL from server/.env unless explicitly set in OS env
+  if (process.env.LOCAL_DATABASE_URL) {
+    env.LOCAL_DATABASE_URL = process.env.LOCAL_DATABASE_URL;
+  }
+
+  serverProcess = fork(targetEntry, [], {
+    env,
+    cwd: path.dirname(targetEntry),
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc']
+  });
+
+  serverProcess.stdout?.on('data', (d) => console.log(`[Express] ${d.toString().trim()}`));
+  serverProcess.stderr?.on('data', (d) => console.error(`[Express ERR] ${d.toString().trim()}`));
+  serverProcess.on('exit', (code) => {
+    console.log(`[Express] exited with code ${code}`);
+  });
+}
+
+function createMainWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1366,
+    height: 820,
+    minWidth: 1024,
+    minHeight: 700,
+    title: 'Saucy Bite POS & ERP',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  if (isDev && process.env.ELECTRON_START_URL) {
+    mainWindow.loadURL(process.env.ELECTRON_START_URL);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '..', 'client', 'dist', 'index.html'));
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+// Silent 80mm thermal receipt printing via hidden BrowserWindow
+function setupPrinterIPC() {
+  ipcMain.handle('printer:list', async () => {
+    if (!mainWindow) return [];
+    return await mainWindow.webContents.getPrintersAsync();
+  });
+
+  ipcMain.handle('printer:print-silent', async (_event, { html, deviceName = '', silent = true }) => {
+    return new Promise((resolve) => {
+      const printWin = new BrowserWindow({
+        show: false,
+        width: 302,
+        height: 600,
+        webPreferences: {
+          contextIsolation: true,
+          nodeIntegration: false
+        }
+      });
+
+      printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      printWin.webContents.on('did-finish-load', () => {
+        printWin.webContents.print(
+          {
+            silent,
+            printBackground: true,
+            deviceName: deviceName || undefined,
+            margins: { marginType: 'none' }
+          },
+          (success, failureReason) => {
+            printWin.close();
+            resolve({ success, error: failureReason || null });
+          }
+        );
+      });
+    });
+  });
+}
+
+function setupUpdater() {
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  const sendStatus = (payload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('updater:status', payload);
+    }
+  };
+
+  autoUpdater.on('checking-for-update', () => sendStatus({ state: 'checking' }));
+  autoUpdater.on('update-available', (info) => sendStatus({ state: 'available', version: info.version, releaseNotes: info.releaseNotes }));
+  autoUpdater.on('update-not-available', (info) => sendStatus({ state: 'up-to-date', version: info.version }));
+  autoUpdater.on('download-progress', (prog) => sendStatus({ state: 'downloading', percent: Math.round(prog.percent || 0) }));
+  autoUpdater.on('update-downloaded', (info) => sendStatus({ state: 'downloaded', version: info.version }));
+  autoUpdater.on('error', (err) => sendStatus({ state: 'error', error: err.message }));
+
+  ipcMain.handle('updater:check', async () => {
+    try {
+      const res = await autoUpdater.checkForUpdates();
+      return { success: true, updateInfo: res?.updateInfo || null };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('updater:download', async () => {
+    try {
+      await autoUpdater.downloadUpdate();
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('updater:install', () => {
+    // Preserves local PostgreSQL & userData completely
+    autoUpdater.quitAndInstall(false, true);
+  });
+}
+
+function setupLicenseIPC() {
+  ipcMain.handle('license:get-status', () => licenseManager.getStatus());
+  ipcMain.handle('license:activate', (_e, payload) => licenseManager.activateOrVerify(payload));
+  ipcMain.handle('license:verify', () => licenseManager.activateOrVerify({}));
+  ipcMain.handle('app:get-version', () => app.getVersion());
+}
+
+app.whenReady().then(async () => {
+  licenseManager = new LicenseManager(app.getPath('userData'));
+  setupPrinterIPC();
+  setupLicenseIPC();
+  setupUpdater();
+
+  startLocalBackend();
+  try {
+    await waitForBackend();
+  } catch (err) {
+    dialog.showErrorBox('Backend Startup Error', `${err.message}\nCheck local PostgreSQL service and .env settings.`);
+  }
+
+  createMainWindow();
+
+  // Check for GitHub releases silently 5 seconds after launch if online
+  setTimeout(() => {
+    autoUpdater.checkForUpdates().catch(() => {});
+  }, 5000);
+});
+
+app.on('before-quit', () => {
+  if (serverProcess && !serverProcess.killed) {
+    serverProcess.kill();
+  }
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});

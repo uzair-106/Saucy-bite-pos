@@ -351,6 +351,12 @@ export default function OrderDetailModal({ order, onClose, onEdit }) {
     } catch (e) {}
 
     const triggerIframePrint = () => {
+      if (typeof window !== 'undefined' && window.electronAPI?.printSilent) {
+        window.electronAPI.printSilent({ html, silent: true }).catch(err => {
+          console.warn('Electron silent print failed:', err);
+        });
+        return;
+      }
       const iframe = document.createElement('iframe');
       iframe.style.position = 'fixed';
       iframe.style.right = '0';

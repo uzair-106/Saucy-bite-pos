@@ -6,13 +6,28 @@ web_modules/
 # Build and distribution directories
 dist/
 dist-ssr/
+dist-electron/
+release/
 build/
 out/
 .next/
 .nuxt/
 .cache/
+.vite/
+.eslintcache
+Desktop softwere/
+
+# Electron / Windows installer & binary artifacts
+*.exe
+*.msi
+*.zip
+*.asar
+*.blockmap
+latest.yml
+latest-*.yml
 
 # Debug logs
+logs/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -20,14 +35,24 @@ pnpm-debug.log*
 lerna-debug.log*
 *.log
 
-# Environment variables
+# Environment variables (keep .env.example templates)
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
 *.env
 *.env.local
+!.env.example
+!**/.env.example
+
+# Local database files, dumps & desktop runtime state
+pgdata/
+db-data/
+local-db/
+*.dump
+*.sql.bak
+*.sqlite
+*.db
+desktop-db-config.json
+license.json
 
 # Operating System files
 .DS_Store

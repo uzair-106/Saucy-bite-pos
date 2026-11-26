@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { BrowserRouter, HashRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import { AuthProvider } from './contexts/AuthContext'
 import ProtectedRoute from './components/ProtectedRoute'
@@ -21,14 +21,19 @@ import ManualProductionCost from './pages/ManualProductionCost'
 import PrintSlipSettings from './pages/PrintSlipSettings'
 import HelpSupport from './pages/HelpSupport'
 import { POSProvider } from './contexts/POSContext'
+import LicenseGate from './components/LicenseGate'
 import './index.css'
+
+const isElectronFile = typeof window !== 'undefined' && (Boolean(window.electronAPI?.isElectron) || window.location.protocol === 'file:')
+const AppRouter = isElectronFile ? HashRouter : BrowserRouter
 
 export default function App() {
   return (
     <AuthProvider>
+      <LicenseGate>
       <POSProvider>
         <Toaster position="top-right" toastOptions={{ style: { fontSize: '14px', borderRadius: '8px' } }} containerStyle={{ zIndex: 999999 }} />
-        <BrowserRouter>
+        <AppRouter>
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/locked" element={<LockedScreen />} />
@@ -64,8 +69,9 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
-      </BrowserRouter>
+      </AppRouter>
       </POSProvider>
+      </LicenseGate>
     </AuthProvider>
   )
 }

@@ -29,6 +29,7 @@ import axios from 'axios'
 import { CURRENCY } from '../config'
 import PrintSlipSettings from './PrintSlipSettings'
 import PrinterSettingsCard from '../components/PrinterSettingsCard'
+import DeveloperDesktopPanel from '../components/DeveloperDesktopPanel'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:5000'
 
@@ -675,6 +676,8 @@ export default function Settings() {
                   </p>
                 </div>
               </div>
+
+              <DeveloperDesktopPanel />
             </div>
           )}
 

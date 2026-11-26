@@ -2,7 +2,7 @@ import axios from 'axios'
 import { STORAGE_TOKEN_KEY } from './branding'
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || '',
+  baseURL: (typeof window !== 'undefined' && window.electronAPI?.backendUrl) || import.meta.env.VITE_API_URL || '',
 })
 
 // Add request interceptor
@@ -16,15 +16,25 @@ api.interceptors.request.use(config => {
   return Promise.reject(error)
 })
 
+const isElectronFile = typeof window !== 'undefined' && (Boolean(window.electronAPI?.isElectron) || window.location.protocol === 'file:')
+
 // Add response interceptor for token expiration
 api.interceptors.response.use(response => response, error => {
   if (error.response && error.response.status === 423) {
-    if (window.location.pathname !== '/locked') {
+    if (isElectronFile) {
+      if (!window.location.hash.startsWith('#/locked')) window.location.hash = '#/locked'
+    } else if (window.location.pathname !== '/locked') {
       window.location.href = '/locked'
     }
   } else if (error.response && (error.response.status === 401 || error.response.status === 403)) {
     // Only redirect if not already on the login page
-    if (window.location.pathname !== '/login') {
+    if (isElectronFile) {
+      if (!window.location.hash.startsWith('#/login')) {
+        localStorage.removeItem(STORAGE_TOKEN_KEY)
+        localStorage.removeItem('user')
+        window.location.hash = '#/login?session_expired=true'
+      }
+    } else if (window.location.pathname !== '/login') {
       localStorage.removeItem(STORAGE_TOKEN_KEY)
       localStorage.removeItem('user')
       window.location.href = '/login?session_expired=true'
