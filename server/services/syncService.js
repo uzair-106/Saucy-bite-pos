@@ -14,6 +14,23 @@ const SYNC_TABLES = [
   'closings'
 ];
 
+// Tables pulled from Neon -> Local on initial empty DB or manual pull (ordered by FK dependency)
+const PULL_TABLES = [
+  { name: 'users', conflictKey: 'id' },
+  { name: 'system_settings', conflictKey: 'key' },
+  { name: 'categories', conflictKey: 'id' },
+  { name: 'items', conflictKey: 'id' },
+  { name: 'stock', conflictKey: 'id' },
+  { name: 'recipes', conflictKey: 'id' },
+  { name: 'discount_packages', conflictKey: 'id' },
+  { name: 'khata_customers', conflictKey: 'id' },
+  { name: 'orders', conflictKey: 'id' },
+  { name: 'order_items', conflictKey: 'id' },
+  { name: 'khata_transactions', conflictKey: 'id' },
+  { name: 'expenses', conflictKey: 'id' },
+  { name: 'closings', conflictKey: 'id' }
+];
+
 class SyncService {
   constructor() {
     this.config = {
@@ -67,6 +84,11 @@ class SyncService {
       if (savedCfg.rows[0]?.value) {
         this.config = { ...this.config, ...savedCfg.rows[0].value };
       }
+
+      // First-run hydration: if local users table is empty, automatically pull data from Neon -> Local
+      await this.pullFromCloud({ onlyIfUsersEmpty: true }).catch((err) => {
+        this.addLog('warn', `Initial Neon pull skipped/warning: ${err.message}`);
+      });
 
       this.initialized = true;
       this.applySchedule();
@@ -183,6 +205,95 @@ class SyncService {
       this.config.lastStatus = 'error';
       this.config.lastError = err.message;
       this.addLog('error', `Sync (${reason}) failed: ${err.message}`);
+      return { success: false, error: err.message };
+    } finally {
+      this.isSyncing = false;
+    }
+  }
+
+  async pullFromCloud({ onlyIfUsersEmpty = false } = {}) {
+    const cloudPool = pool.getCloudPool();
+    if (!cloudPool) {
+      return { success: false, error: 'Cloud PostgreSQL URL not configured.' };
+    }
+
+    if (onlyIfUsersEmpty) {
+      const userCountRes = await pool.query('SELECT COUNT(*)::int AS cnt FROM users');
+      if ((userCountRes.rows[0]?.cnt || 0) > 0) {
+        return { skipped: true, reason: 'Local database already has users.' };
+      }
+    }
+
+    if (this.isSyncing) {
+      return { skipped: true, reason: 'Sync already in progress' };
+    }
+
+    this.isSyncing = true;
+    this.config.lastStatus = 'syncing';
+    let pulledCount = 0;
+
+    try {
+      await cloudPool.query('SELECT 1');
+
+      for (const tbl of PULL_TABLES) {
+        const tableName = tbl.name;
+        const conflictKey = tbl.conflictKey;
+
+        const [cloudColsRes, localColsRes] = await Promise.all([
+          cloudPool.query(
+            `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+            [tableName]
+          ),
+          pool.query(
+            `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+            [tableName]
+          )
+        ]);
+
+        const cloudCols = cloudColsRes.rows.map(r => r.column_name);
+        const localCols = new Set(localColsRes.rows.map(r => r.column_name));
+        const sharedCols = cloudCols.filter(c => localCols.has(c) && c !== 'synced_at');
+        if (!sharedCols.length || !sharedCols.includes(conflictKey)) continue;
+
+        const cloudRowsRes = await cloudPool.query(`SELECT ${sharedCols.join(', ')} FROM ${tableName}`);
+        const hasSyncedAt = localCols.has('synced_at');
+
+        for (const row of cloudRowsRes.rows) {
+          const placeholders = sharedCols.map((_, idx) => `$${idx + 1}`).join(', ');
+          const updates = sharedCols
+            .filter(c => c !== conflictKey)
+            .map(c => `${c} = EXCLUDED.${c}`)
+            .join(', ');
+          const values = sharedCols.map(c => row[c]);
+          const setSynced = hasSyncedAt ? ', synced_at = NOW()' : '';
+
+          await pool.query(
+            `INSERT INTO ${tableName} (${sharedCols.join(', ')}${hasSyncedAt ? ', synced_at' : ''})
+             VALUES (${placeholders}${hasSyncedAt ? ', NOW()' : ''})
+             ON CONFLICT (${conflictKey}) DO UPDATE SET ${updates || `${conflictKey} = EXCLUDED.${conflictKey}`}${setSynced}`,
+            values
+          );
+          pulledCount++;
+        }
+
+        if (conflictKey === 'id') {
+          await pool.query(
+            `SELECT setval(pg_get_serial_sequence($1, 'id'), COALESCE((SELECT MAX(id) FROM ${tableName}), 1), true)`,
+            [tableName]
+          ).catch(() => {});
+        }
+      }
+
+      this.config.lastSyncAt = new Date().toISOString();
+      this.config.lastStatus = 'success';
+      this.config.lastError = null;
+      this.config.lastSyncedCount = pulledCount;
+      this.addLog('info', `Pulled ${pulledCount} record(s) from Neon -> Local PostgreSQL.`);
+      return { success: true, pulledCount, lastSyncAt: this.config.lastSyncAt };
+    } catch (err) {
+      this.config.lastStatus = 'error';
+      this.config.lastError = err.message;
+      this.addLog('error', `Neon -> Local pull failed: ${err.message}`);
       return { success: false, error: err.message };
     } finally {
       this.isSyncing = false;

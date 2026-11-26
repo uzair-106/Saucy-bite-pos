@@ -80,10 +80,17 @@ router.post('/sync-config', async (req, res) => {
   res.json({ success: true, config: updated });
 });
 
-// POST trigger immediate manual sync
+// POST trigger immediate manual sync (Local -> Neon)
 router.post('/sync-now', async (req, res) => {
   await syncService.init();
   const result = await syncService.runSync({ reason: 'manual' });
+  res.json(result);
+});
+
+// POST pull data from Neon -> Local PostgreSQL
+router.post('/pull-from-cloud', async (req, res) => {
+  await syncService.init();
+  const result = await syncService.pullFromCloud({ onlyIfUsersEmpty: false });
   res.json(result);
 });
 

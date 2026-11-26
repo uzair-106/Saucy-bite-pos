@@ -127,6 +127,9 @@ app.use((err, req, res, next) => {
 
 app.listen(PORT, () => {
   console.log(`🍕 Pizza Shop Server running on http://localhost:${PORT}`);
+  require('./services/syncService').init().catch((err) => {
+    console.warn('SyncService startup init warning:', err.message);
+  });
 });
 
 module.exports = app;

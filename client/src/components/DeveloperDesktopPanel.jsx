@@ -71,6 +71,23 @@ export default function DeveloperDesktopPanel() {
     }
   }
 
+  const handlePullFromCloud = async () => {
+    setBusy('pull-cloud')
+    try {
+      const res = await axios.post('/api/desktop/pull-from-cloud')
+      if (res.data?.success) {
+        toast.success(`Pulled ${res.data.pulledCount || 0} record(s) from Neon to Local!`)
+      } else {
+        toast.error(res.data?.error || res.data?.reason || 'Pull did not complete')
+      }
+      await loadAll()
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Pull from Neon failed')
+    } finally {
+      setBusy('')
+    }
+  }
+
   const handleTestDb = async (target, customUrl = null) => {
     setBusy(`db-${target}`)
     try {
@@ -170,6 +187,9 @@ export default function DeveloperDesktopPanel() {
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-sm btn-primary" disabled={busy === 'sync-now'} onClick={handleSyncNow}>
               <RefreshCw size={14} /> {busy === 'sync-now' ? 'Syncing...' : 'Sync Now'}
+            </button>
+            <button type="button" className="btn btn-sm btn-secondary" disabled={busy === 'pull-cloud'} onClick={handlePullFromCloud}>
+              <RefreshCw size={14} /> {busy === 'pull-cloud' ? 'Pulling...' : 'Pull Neon → Local'}
             </button>
             <button
               type="button"
