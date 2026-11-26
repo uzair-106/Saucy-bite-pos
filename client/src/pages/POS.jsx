@@ -112,6 +112,9 @@ export default function POS() {
   const [isSavedOrdersModalOpen, setIsSavedOrdersModalOpen] = useState(false)
   const [resumingConflictOrder, setResumingConflictOrder] = useState(null)
   const [resumingOrderId, setResumingOrderId] = useState(null)
+  const [addressPickerModal, setAddressPickerModal] = useState(null) // { customerName, addresses: [] }
+  const cartItemsRef = useRef(null)
+  const prevCartStatsRef = useRef({ length: 0, totalQty: 0 })
   const [posSettings, setPosSettings] = useState(() => {
     try {
       const saved = localStorage.getItem('pos_discount_settings')
@@ -209,6 +212,23 @@ export default function POS() {
   useEffect(() => {
     fetchSavedOrders()
   }, [fetchSavedOrders])
+
+  // Auto-scroll cart items list downward when items are added, qty increases, or saved order is restored
+  useEffect(() => {
+    const currentTotalQty = cart.reduce((s, c) => s + (c.qty || 0), 0)
+    const prev = prevCartStatsRef.current
+    if (cart.length > prev.length || currentTotalQty > prev.totalQty) {
+      requestAnimationFrame(() => {
+        if (cartItemsRef.current) {
+          cartItemsRef.current.scrollTo({
+            top: cartItemsRef.current.scrollHeight,
+            behavior: 'smooth'
+          })
+        }
+      })
+    }
+    prevCartStatsRef.current = { length: cart.length, totalQty: currentTotalQty }
+  }, [cart])
 
   const saveCurrentCartToDraft = async () => {
     const idemKey = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -872,12 +892,26 @@ export default function POS() {
       return
     }
 
+    const rawAddresses = Array.isArray(cust.addresses)
+      ? cust.addresses
+      : typeof cust.address === 'string'
+        ? cust.address.split(/[|\n;]+/)
+        : []
+    const uniqueAddresses = [...new Set(rawAddresses.map(a => String(a || '').trim()).filter(Boolean))]
+
     setCustomerInfo(prev => ({
       ...prev,
       name: cust.name,
       phone: cust.phone || '',
-      address: cust.address || prev.address || ''
+      address: uniqueAddresses.length === 1 ? uniqueAddresses[0] : (uniqueAddresses.length === 0 ? (prev.address || '') : prev.address)
     }))
+
+    if (uniqueAddresses.length > 1) {
+      setAddressPickerModal({
+        customerName: cust.name,
+        addresses: uniqueAddresses
+      })
+    }
 
     try {
       const payload = {
@@ -1997,7 +2031,7 @@ export default function POS() {
                 <ShoppingCart size={20} />
                 {editingOrderId ? <span style={{ color: 'var(--red)' }}>Editing Order #{editingOrderId}</span> : 'Cart'}
               </h3>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginRight: 52 }}>
                 {editingOrderId && (
                   <button
                     className="btn btn-secondary btn-sm"
@@ -2009,7 +2043,18 @@ export default function POS() {
                 )}
                 <button
                   type="button"
-                  onClick={() => setIsSavedOrdersModalOpen(true)}
+                  onClick={() => {
+                    if (savedOrders.length === 1) {
+                      if (cart.length > 0) {
+                        setResumingConflictOrder(savedOrders[0])
+                        setIsSavedOrdersModalOpen(true)
+                      } else {
+                        performResumeSavedOrder(savedOrders[0])
+                      }
+                    } else {
+                      setIsSavedOrdersModalOpen(true)
+                    }
+                  }}
                   title="Open Saved Orders"
                   style={{
                     display: 'inline-flex',
@@ -2041,7 +2086,7 @@ export default function POS() {
                     {savedOrders.length}
                   </span>
                 </button>
-                <span className="cart-count" style={{ marginRight: 10 }}>{cart.reduce((s, c) => s + c.qty, 0)} items</span>
+                <span className="cart-count">{cart.reduce((s, c) => s + c.qty, 0)} items</span>
                 <button onClick={() => setIsCartOpen(false)} style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', marginLeft: 4 }}>✕</button>
               </div>
             </div>
@@ -2063,7 +2108,7 @@ export default function POS() {
               )}
             </div>
 
-            <div className="cart-items">
+            <div className="cart-items" ref={cartItemsRef}>
               {cart.length === 0
                 ? (
                   <div className="cart-empty">
@@ -2072,10 +2117,15 @@ export default function POS() {
                     <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>Click a product to add</p>
                   </div>
                 )
-                : cart.map(item => (
+                : cart.map((item, index) => (
                   <div key={item.cartId} className="cart-item">
                     <div className="cart-item-info">
-                      <h4>{item.name}</h4>
+                      <h4>
+                        <span style={{ color: '#94a3b8', fontWeight: 500, fontSize: '0.85em', marginRight: 5 }}>
+                          {index + 1} &ndash;
+                        </span>
+                        {item.name}
+                      </h4>
                       <p>{CURRENCY}{parseFloat(item.price).toFixed(2)} each</p>
                     </div>
                     <div className="qty-controls">
@@ -3284,15 +3334,15 @@ export default function POS() {
       {/* Saved Orders Modal */}
       {isSavedOrdersModalOpen && (
         <div className="modal-overlay" onClick={e => { if (e.target.classList.contains('modal-overlay')) { setIsSavedOrdersModalOpen(false); setResumingConflictOrder(null); } }}>
-          <div className="modal" style={{ maxWidth: 580, maxHeight: '88vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-            <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div className="modal" style={{ maxWidth: 580, maxHeight: '82vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
               <h3 style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
                 <Bookmark size={18} color="#2563eb" /> Saved Orders ({savedOrders.length})
               </h3>
               <button className="modal-close" onClick={() => { setIsSavedOrdersModalOpen(false); setResumingConflictOrder(null); }}>✕</button>
             </div>
 
-            <div style={{ padding: 16, overflowY: 'auto', flex: 1 }}>
+            <div style={{ padding: 16, overflowY: 'auto', flex: 1, maxHeight: '58vh', minHeight: 0 }}>
               {resumingConflictOrder ? (
                 <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 10, padding: 16 }}>
                   <h4 style={{ margin: '0 0 8px 0', color: '#92400e', fontSize: 15 }}>
@@ -3409,6 +3459,48 @@ export default function POS() {
                   })}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Multiple Saved Addresses Selection Modal */}
+      {addressPickerModal && (
+        <div className="modal-overlay" style={{ zIndex: 1200 }} onClick={e => { if (e.target.classList.contains('modal-overlay')) setAddressPickerModal(null) }}>
+          <div className="modal" style={{ maxWidth: 420, padding: 0, overflow: 'hidden' }}>
+            <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: 15 }}>Select Delivery Address</h3>
+              <button className="modal-close" onClick={() => setAddressPickerModal(null)}>✕</button>
+            </div>
+            <div style={{ padding: 16 }}>
+              <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', margin: '0 0 12px 0' }}>
+                Multiple saved addresses found for <strong>{addressPickerModal.customerName}</strong>. Choose which address to use:
+              </p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: '45vh', overflowY: 'auto' }}>
+                {addressPickerModal.addresses.map((addr, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => {
+                      setCustomerInfo(prev => ({ ...prev, address: addr }))
+                      setAddressPickerModal(null)
+                    }}
+                    style={{
+                      textAlign: 'left',
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: '1px solid #cbd5e1',
+                      background: customerInfo.address === addr ? '#eff6ff' : '#fff',
+                      color: '#0f172a',
+                      fontSize: 13,
+                      fontWeight: 500,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {addr}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </div>
