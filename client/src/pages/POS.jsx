@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
-import axios from '../api'
+import axios, { resolveProductImage } from '../api'
 import toast from 'react-hot-toast'
 import { CURRENCY } from '../config'
 import ManageCategoriesModal from '../components/ManageCategoriesModal'
@@ -1816,7 +1816,7 @@ export default function POS() {
                       <div key={item.id} className="product-card" title={item.name} onClick={handleItemCardClick}>
                         {item.image_url && (
                           <img
-                            src={item.image_url}
+                            src={resolveProductImage(item.image_url)}
                             alt={item.name}
                             onError={e => { e.target.style.display = 'none' }}
                           />
@@ -2287,7 +2287,7 @@ export default function POS() {
 
               <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 24 }}>
                 {sizeModalItem.image_url ? (
-                  <img src={sizeModalItem.image_url} alt={sizeModalItem.name} style={{ width: 64, height: 64, borderRadius: 10, objectFit: 'cover' }} onError={e => { e.target.style.display = 'none' }} />
+                  <img src={resolveProductImage(sizeModalItem.image_url)} alt={sizeModalItem.name} style={{ width: 64, height: 64, borderRadius: 10, objectFit: 'cover' }} onError={e => { e.target.style.display = 'none' }} />
                 ) : (
                   <div style={{ width: 64, height: 64, borderRadius: 10, background: 'var(--surface-2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: 11, fontWeight: 600 }}>
                     No Img

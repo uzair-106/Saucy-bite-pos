@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import axios from '../api'
+import axios, { resolveProductImage } from '../api'
 import toast from 'react-hot-toast'
 import { CURRENCY } from '../config'
 import ManageCategoriesModal from '../components/ManageCategoriesModal'
@@ -288,7 +288,7 @@ export default function Inventory() {
                       <td>
                         {item.image_url ? (
                           <img
-                            src={item.image_url}
+                            src={resolveProductImage(item.image_url)}
                             alt={item.name}
                             className="item-img"
                             onError={e => { e.target.style.display = 'none' }}

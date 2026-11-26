@@ -114,6 +114,27 @@ app.use('/api/production-cost', require('./routes/productionCost'));
 app.use('/api/saved-orders', require('./routes/savedOrders'));
 app.use('/api/desktop', require('./routes/desktop'));
 
+// Offline product image cache endpoint (serves local cached Cloudinary image or SVG fallback)
+app.get('/api/product-image', async (req, res) => {
+  const imageUrl = String(req.query.url || '').trim();
+  const syncService = require('./services/syncService');
+  const fs = require('fs');
+  const cachedPath = syncService.getCachedImagePath(imageUrl);
+
+  if (cachedPath && fs.existsSync(cachedPath)) {
+    return res.sendFile(cachedPath);
+  }
+  if (cachedPath) {
+    const downloaded = await syncService.downloadImageToCache(imageUrl);
+    if (downloaded && fs.existsSync(downloaded)) {
+      return res.sendFile(downloaded);
+    }
+  }
+
+  res.setHeader('Content-Type', 'image/svg+xml');
+  res.send('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect width="120" height="120" fill="#f3f4f6"/><text x="50%" y="52%" dominant-baseline="middle" text-anchor="middle" fill="#9ca3af" font-family="sans-serif" font-size="13">No Image</text></svg>');
+});
+
 // Health check
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', time: new Date().toISOString() });

@@ -101,7 +101,16 @@ router.post('/backup', async (req, res) => {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outFile = path.join(backupDir, `saucy_bite_backup_${stamp}.sql`);
 
-  const pgDumpBin = process.env.PG_DUMP_PATH || 'pg_dump';
+  let pgDumpBin = process.env.PG_DUMP_PATH || 'pg_dump';
+  if (pgDumpBin === 'pg_dump' && process.platform === 'win32') {
+    for (const ver of ['17', '16', '15', '14']) {
+      const candidate = `C:\\Program Files\\PostgreSQL\\${ver}\\bin\\pg_dump.exe`;
+      if (fs.existsSync(candidate)) {
+        pgDumpBin = candidate;
+        break;
+      }
+    }
+  }
   execFile(pgDumpBin, [`--dbname=${dbInfo.localUrlRaw}`, '-f', outFile], (err) => {
     if (err) {
       syncService.addLog('error', `Backup failed: ${err.message}`);

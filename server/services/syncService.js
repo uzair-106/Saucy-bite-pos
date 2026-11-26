@@ -1,17 +1,31 @@
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const http = require('http');
+const https = require('https');
 const pool = require('../db');
 
 // Tables included in idempotent Local -> Cloud sync (ordered by dependency)
 const SYNC_TABLES = [
+  'users',
   'categories',
   'items',
   'stock',
+  'recipes',
   'discount_packages',
   'khata_customers',
+  'khata_customer_discounts',
   'orders',
   'order_items',
+  'transactions',
+  'order_item_usage',
+  'stock_history',
+  'stock_waste_history',
   'khata_transactions',
   'expenses',
-  'closings'
+  'daily_closings',
+  'shift_closings',
+  'daily_production_consumption'
 ];
 
 // Tables pulled from Neon -> Local on initial empty DB or manual pull (ordered by FK dependency)
@@ -24,11 +38,18 @@ const PULL_TABLES = [
   { name: 'recipes', conflictKey: 'id' },
   { name: 'discount_packages', conflictKey: 'id' },
   { name: 'khata_customers', conflictKey: 'id' },
+  { name: 'khata_customer_discounts', conflictKey: 'id' },
   { name: 'orders', conflictKey: 'id' },
   { name: 'order_items', conflictKey: 'id' },
+  { name: 'transactions', conflictKey: 'id' },
+  { name: 'order_item_usage', conflictKey: 'id' },
+  { name: 'stock_history', conflictKey: 'id' },
+  { name: 'stock_waste_history', conflictKey: 'id' },
   { name: 'khata_transactions', conflictKey: 'id' },
   { name: 'expenses', conflictKey: 'id' },
-  { name: 'closings', conflictKey: 'id' }
+  { name: 'daily_closings', conflictKey: 'id' },
+  { name: 'shift_closings', conflictKey: 'id' },
+  { name: 'daily_production_consumption', conflictKey: 'id' }
 ];
 
 class SyncService {
@@ -85,7 +106,7 @@ class SyncService {
         this.config = { ...this.config, ...savedCfg.rows[0].value };
       }
 
-      // First-run hydration: if local users table is empty, automatically pull data from Neon -> Local
+      // First-run hydration: if local users/items/categories are empty, pull from Neon -> Local
       await this.pullFromCloud({ onlyIfUsersEmpty: true }).catch((err) => {
         this.addLog('warn', `Initial Neon pull skipped/warning: ${err.message}`);
       });
@@ -154,7 +175,19 @@ class SyncService {
     try {
       await cloudPool.query('SELECT 1');
 
+      // If local DB is still missing core catalog/users, hydrate from Neon first
+      await this._pullFromCloudInternal(cloudPool, { onlyIfUsersEmpty: true }).catch((err) => {
+        this.addLog('warn', `Pre-sync Neon pull warning: ${err.message}`);
+      });
+
       for (const tbl of SYNC_TABLES) {
+        // Safely skip tables that don't exist in local or cloud
+        const [localExists, cloudExists] = await Promise.all([
+          pool.query(`SELECT to_regclass($1) AS oid`, [`public.${tbl}`]),
+          cloudPool.query(`SELECT to_regclass($1) AS oid`, [`public.${tbl}`])
+        ]);
+        if (!localExists.rows[0]?.oid || !cloudExists.rows[0]?.oid) continue;
+
         // Fetch rows modified since last sync (or never synced)
         const unsynced = await pool.query(
           `SELECT * FROM ${tbl}
@@ -211,17 +244,150 @@ class SyncService {
     }
   }
 
+  getProductImageCacheDir() {
+    const base = process.env.USER_DATA_PATH || path.join(__dirname, '..', 'cache');
+    const dir = path.join(base, 'product-images');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  getCachedImagePath(imageUrl) {
+    if (!imageUrl || !/^https?:\/\//i.test(imageUrl)) return null;
+    const hash = crypto.createHash('sha256').update(imageUrl).digest('hex');
+    const dir = this.getProductImageCacheDir();
+    const urlPath = imageUrl.split('?')[0];
+    const extMatch = path.extname(urlPath).toLowerCase();
+    const ext = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif'].includes(extMatch) ? extMatch : '.jpg';
+    return path.join(dir, `${hash}${ext}`);
+  }
+
+  downloadImageToCache(imageUrl, redirects = 0) {
+    return new Promise((resolve) => {
+      const destPath = this.getCachedImagePath(imageUrl);
+      if (!destPath) return resolve(null);
+      if (fs.existsSync(destPath) && fs.statSync(destPath).size > 0) return resolve(destPath);
+      if (redirects > 3) return resolve(null);
+
+      const client = imageUrl.startsWith('https') ? https : http;
+      const req = client.get(imageUrl, { timeout: 10000 }, (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume();
+          return this.downloadImageToCache(res.headers.location, redirects + 1).then(resolve);
+        }
+        if (res.statusCode !== 200) {
+          res.resume();
+          return resolve(null);
+        }
+        const tmpPath = `${destPath}.tmp`;
+        const file = fs.createWriteStream(tmpPath);
+        res.pipe(file);
+        file.on('finish', () => {
+          file.close(() => {
+            try { fs.renameSync(tmpPath, destPath); } catch (_) {}
+            resolve(destPath);
+          });
+        });
+        file.on('error', () => {
+          try { fs.unlinkSync(tmpPath); } catch (_) {}
+          resolve(null);
+        });
+      });
+      req.on('error', () => resolve(null));
+      req.on('timeout', () => { req.destroy(); resolve(null); });
+    });
+  }
+
+  async cacheProductImages() {
+    try {
+      const res = await pool.query(`SELECT DISTINCT image_url FROM items WHERE image_url IS NOT NULL AND image_url <> ''`);
+      let cached = 0;
+      for (const row of res.rows) {
+        const dest = this.getCachedImagePath(row.image_url);
+        if (dest && !fs.existsSync(dest)) {
+          const saved = await this.downloadImageToCache(row.image_url);
+          if (saved) cached++;
+        }
+      }
+      if (cached > 0) this.addLog('info', `Cached ${cached} product image(s) for offline use.`);
+      return cached;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  async _pullFromCloudInternal(cloudPool, { onlyIfUsersEmpty = false } = {}) {
+    if (onlyIfUsersEmpty) {
+      const [uRes, iRes, cRes] = await Promise.all([
+        pool.query('SELECT COUNT(*)::int AS cnt FROM users').catch(() => ({ rows: [{ cnt: 0 }] })),
+        pool.query('SELECT COUNT(*)::int AS cnt FROM items').catch(() => ({ rows: [{ cnt: 0 }] })),
+        pool.query('SELECT COUNT(*)::int AS cnt FROM categories').catch(() => ({ rows: [{ cnt: 0 }] }))
+      ]);
+      const hasUsers = (uRes.rows[0]?.cnt || 0) > 0;
+      const hasItems = (iRes.rows[0]?.cnt || 0) > 0;
+      const hasCats = (cRes.rows[0]?.cnt || 0) > 0;
+      if (hasUsers && hasItems && hasCats) {
+        return { skipped: true, reason: 'Local database already hydrated.' };
+      }
+    }
+
+    let pulledCount = 0;
+    for (const tbl of PULL_TABLES) {
+      const tableName = tbl.name;
+      const conflictKey = tbl.conflictKey;
+
+      const [cloudColsRes, localColsRes] = await Promise.all([
+        cloudPool.query(
+          `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+          [tableName]
+        ),
+        pool.query(
+          `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+          [tableName]
+        )
+      ]);
+
+      const cloudCols = cloudColsRes.rows.map(r => r.column_name);
+      const localCols = new Set(localColsRes.rows.map(r => r.column_name));
+      const sharedCols = cloudCols.filter(c => localCols.has(c) && c !== 'synced_at');
+      if (!sharedCols.length || !sharedCols.includes(conflictKey)) continue;
+
+      const cloudRowsRes = await cloudPool.query(`SELECT ${sharedCols.join(', ')} FROM ${tableName}`);
+      const hasSyncedAt = localCols.has('synced_at');
+
+      for (const row of cloudRowsRes.rows) {
+        const placeholders = sharedCols.map((_, idx) => `$${idx + 1}`).join(', ');
+        const updates = sharedCols
+          .filter(c => c !== conflictKey)
+          .map(c => `${c} = EXCLUDED.${c}`)
+          .join(', ');
+        const values = sharedCols.map(c => row[c]);
+        const setSynced = hasSyncedAt ? ', synced_at = NOW()' : '';
+
+        await pool.query(
+          `INSERT INTO ${tableName} (${sharedCols.join(', ')}${hasSyncedAt ? ', synced_at' : ''})
+           VALUES (${placeholders}${hasSyncedAt ? ', NOW()' : ''})
+           ON CONFLICT (${conflictKey}) DO UPDATE SET ${updates || `${conflictKey} = EXCLUDED.${conflictKey}`}${setSynced}`,
+          values
+        );
+        pulledCount++;
+      }
+
+      if (conflictKey === 'id') {
+        await pool.query(
+          `SELECT setval(pg_get_serial_sequence($1, 'id'), COALESCE((SELECT MAX(id) FROM ${tableName}), 1), true)`,
+          [tableName]
+        ).catch(() => {});
+      }
+    }
+
+    await this.cacheProductImages();
+    return { success: true, pulledCount };
+  }
+
   async pullFromCloud({ onlyIfUsersEmpty = false } = {}) {
     const cloudPool = pool.getCloudPool();
     if (!cloudPool) {
       return { success: false, error: 'Cloud PostgreSQL URL not configured.' };
-    }
-
-    if (onlyIfUsersEmpty) {
-      const userCountRes = await pool.query('SELECT COUNT(*)::int AS cnt FROM users');
-      if ((userCountRes.rows[0]?.cnt || 0) > 0) {
-        return { skipped: true, reason: 'Local database already has users.' };
-      }
     }
 
     if (this.isSyncing) {
@@ -230,66 +396,18 @@ class SyncService {
 
     this.isSyncing = true;
     this.config.lastStatus = 'syncing';
-    let pulledCount = 0;
 
     try {
       await cloudPool.query('SELECT 1');
-
-      for (const tbl of PULL_TABLES) {
-        const tableName = tbl.name;
-        const conflictKey = tbl.conflictKey;
-
-        const [cloudColsRes, localColsRes] = await Promise.all([
-          cloudPool.query(
-            `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
-            [tableName]
-          ),
-          pool.query(
-            `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
-            [tableName]
-          )
-        ]);
-
-        const cloudCols = cloudColsRes.rows.map(r => r.column_name);
-        const localCols = new Set(localColsRes.rows.map(r => r.column_name));
-        const sharedCols = cloudCols.filter(c => localCols.has(c) && c !== 'synced_at');
-        if (!sharedCols.length || !sharedCols.includes(conflictKey)) continue;
-
-        const cloudRowsRes = await cloudPool.query(`SELECT ${sharedCols.join(', ')} FROM ${tableName}`);
-        const hasSyncedAt = localCols.has('synced_at');
-
-        for (const row of cloudRowsRes.rows) {
-          const placeholders = sharedCols.map((_, idx) => `$${idx + 1}`).join(', ');
-          const updates = sharedCols
-            .filter(c => c !== conflictKey)
-            .map(c => `${c} = EXCLUDED.${c}`)
-            .join(', ');
-          const values = sharedCols.map(c => row[c]);
-          const setSynced = hasSyncedAt ? ', synced_at = NOW()' : '';
-
-          await pool.query(
-            `INSERT INTO ${tableName} (${sharedCols.join(', ')}${hasSyncedAt ? ', synced_at' : ''})
-             VALUES (${placeholders}${hasSyncedAt ? ', NOW()' : ''})
-             ON CONFLICT (${conflictKey}) DO UPDATE SET ${updates || `${conflictKey} = EXCLUDED.${conflictKey}`}${setSynced}`,
-            values
-          );
-          pulledCount++;
-        }
-
-        if (conflictKey === 'id') {
-          await pool.query(
-            `SELECT setval(pg_get_serial_sequence($1, 'id'), COALESCE((SELECT MAX(id) FROM ${tableName}), 1), true)`,
-            [tableName]
-          ).catch(() => {});
-        }
-      }
+      const result = await this._pullFromCloudInternal(cloudPool, { onlyIfUsersEmpty });
+      if (result.skipped) return result;
 
       this.config.lastSyncAt = new Date().toISOString();
       this.config.lastStatus = 'success';
       this.config.lastError = null;
-      this.config.lastSyncedCount = pulledCount;
-      this.addLog('info', `Pulled ${pulledCount} record(s) from Neon -> Local PostgreSQL.`);
-      return { success: true, pulledCount, lastSyncAt: this.config.lastSyncAt };
+      this.config.lastSyncedCount = result.pulledCount;
+      this.addLog('info', `Pulled ${result.pulledCount} record(s) from Neon -> Local PostgreSQL.`);
+      return { success: true, pulledCount: result.pulledCount, lastSyncAt: this.config.lastSyncAt };
     } catch (err) {
       this.config.lastStatus = 'error';
       this.config.lastError = err.message;
