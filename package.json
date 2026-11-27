@@ -51,7 +51,10 @@
       }
     ],
     "win": {
-      "signAndEditExecutable": false,
+      "signAndEditExecutable": true,
+      "publisherName": [
+        "Zivoxtech POS"
+      ],
       "target": [
         {
           "target": "nsis",

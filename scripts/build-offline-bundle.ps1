@@ -46,6 +46,7 @@ $ConfigDir = Join-Path $BundleDir "configuration"
 New-Item -ItemType Directory -Path $PrereqDir, $DbInitDir, $AppFilesDir, $ConfigDir -Force | Out-Null
 
 # 3. Populate /prerequisites
+Copy-Item -Path (Join-Path $RootDir "installer\scripts\install-cert.ps1") -Destination (Join-Path $PrereqDir "install-cert.ps1") -Force
 Copy-Item -Path (Join-Path $RootDir "installer\scripts\setup-postgres.ps1") -Destination (Join-Path $PrereqDir "setup-postgres.ps1") -Force
 
 $SchemaSql = Join-Path $RootDir "server\schema.sql"
@@ -170,8 +171,18 @@ set "TARGET_SERVER_DIR=%TARGET_DIR%\resources\app.asar.unpacked\server"
 set "TARGET_ENV=%TARGET_SERVER_DIR%\.env"
 
 echo ========================================================
-echo   Saucy Bite POS ^& ERP - Step-by-Step Setup
+echo   Zivoxtech POS ^& ERP - Step-by-Step Setup
 echo ========================================================
+echo.
+
+:: Step 0: Generate and install trusted self-signed certificate FIRST before any other steps
+echo [0/4] Generating and installing trusted certificate...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PREREQ_DIR%\install-cert.ps1"
+if %errorlevel% neq 0 (
+    echo ERROR: Certificate generation/installation failed. Please run as Administrator.
+    pause
+    exit /b 1
+)
 echo.
 
 :: Step 1: Check/Install Local PostgreSQL
@@ -276,6 +287,7 @@ echo Launching Saucy Bite POS...
 start "" "%TARGET_DIR%\Saucy Bite POS.exe"
 timeout /t 3 /nobreak >nul
 '@
+Set-Content -Path (Join-Path $BundleDir "install.bat") -Value $InstallBat -Encoding ASCII
 Set-Content -Path (Join-Path $BundleDir "install-pos.bat") -Value $InstallBat -Encoding ASCII
 
 # 7. Create README.txt
