@@ -12,9 +12,13 @@ Var Dialog
 Var PasswordInput
 Var EnteredPassword
 
-Page custom PasswordPageCreate PasswordPageLeave
+!ifndef BUILD_UNINSTALLER
+  Page custom PasswordPageCreate PasswordPageLeave
+!endif
 
 Function PasswordPageCreate
+  IfSilent 0 +2
+    Abort
   nsDialogs::Create 1018
   Pop $Dialog
   ${If} $Dialog == error
