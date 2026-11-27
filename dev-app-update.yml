@@ -1,0 +1,4 @@
+provider: github
+owner: uzair-106
+repo: Saucy-bite-pos
+updaterCacheDirName: saucy-bite-pos-updater

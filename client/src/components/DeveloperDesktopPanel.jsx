@@ -37,9 +37,18 @@ export default function DeveloperDesktopPanel() {
     if (!isElectron) return
     const unsub = window.electronAPI.onUpdateStatus((info) => {
       setUpdateInfo(info)
+      if (info?.state === 'up-to-date') {
+        toast.success(`You are already on the latest version (${info.version ? 'v' + info.version : appVersion})!`)
+      } else if (info?.state === 'available') {
+        toast.success(`Update v${info.version} is available!`)
+      } else if (info?.state === 'downloaded') {
+        toast.success(`Update v${info.version} downloaded! Ready to install.`)
+      } else if (info?.state === 'error' && info.error) {
+        toast.error(info.error)
+      }
     })
     return () => { if (typeof unsub === 'function') unsub() }
-  }, [])
+  }, [appVersion])
 
   const handleSyncConfig = async (patch) => {
     setBusy('sync-cfg')
@@ -138,11 +147,22 @@ export default function DeveloperDesktopPanel() {
   }
 
   const handleCheckUpdates = async () => {
-    if (!isElectron) return toast('GitHub auto-updater is active in the Windows Electron app.')
+    if (!isElectron) return toast('GitHub auto-updater is active in the Windows Electron app only.')
     setBusy('update')
+    // Reset any prior error state so UI shows "checking..."
+    setUpdateInfo(prev => prev?.state === 'error' ? null : prev)
     try {
       const res = await window.electronAPI.checkForUpdates()
-      if (!res.success) toast.error(res.error || 'Update check failed')
+      if (!res.success) {
+        toast.error(res.error || 'Update check failed')
+        setUpdateInfo({ state: 'error', error: res.error || 'Update check failed' })
+      } else {
+        // updateInfo will be populated via onUpdateStatus listener automatically
+        toast.success('Update check initiated — results will appear below.')
+      }
+    } catch (err) {
+      toast.error('Update check failed: ' + (err.message || 'Unknown error'))
+      setUpdateInfo({ state: 'error', error: err.message || 'Unknown error' })
     } finally {
       setBusy('')
     }
@@ -155,10 +175,14 @@ export default function DeveloperDesktopPanel() {
       const res = await window.electronAPI.verifyLicense()
       if (res.success) {
         setLicenseStatus(res.status)
-        toast.success('License verified!')
+        toast.success('License verified successfully!')
       } else {
         toast.error(res.error || 'Verification failed')
+        // Still refresh the displayed status so we show the current state
+        window.electronAPI.getLicenseStatus().then(setLicenseStatus).catch(() => {})
       }
+    } catch (err) {
+      toast.error('License check failed: ' + (err.message || 'Unknown error'))
     } finally {
       setBusy('')
     }
@@ -328,22 +352,65 @@ export default function DeveloperDesktopPanel() {
               <Download size={16} /> GitHub Auto-Updates ({appVersion})
             </div>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-              <div>Updater State: <strong>{updateInfo?.state || 'Ready'}</strong> {updateInfo?.version ? `(v${updateInfo.version})` : ''}</div>
-              {updateInfo?.percent !== undefined && <div>Download Progress: {updateInfo.percent}%</div>}
-              {updateInfo?.error && <div style={{ color: '#dc2626' }}>{updateInfo.error}</div>}
+              <div>
+                Updater State:{' '}
+                <strong style={{
+                  color: updateInfo?.state === 'error' ? '#dc2626' :
+                         updateInfo?.state === 'available' ? '#0284c7' :
+                         updateInfo?.state === 'downloaded' ? '#16a34a' :
+                         updateInfo?.state === 'up-to-date' ? '#16a34a' : 'inherit'
+                }}>
+                  {updateInfo?.state === 'up-to-date' ? 'Up to Date' :
+                   updateInfo?.state === 'available' ? 'Update Available' :
+                   updateInfo?.state === 'downloading' ? 'Downloading...' :
+                   updateInfo?.state === 'downloaded' ? 'Ready to Install' :
+                   updateInfo?.state === 'checking' ? 'Checking GitHub...' :
+                   (updateInfo?.state || 'Ready')}
+                </strong>{' '}
+                {updateInfo?.version ? `(v${updateInfo.version})` : ''}
+              </div>
+              {updateInfo?.percent !== undefined && (
+                <div style={{ marginTop: 4 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 2 }}>
+                    <span>Downloading update:</span>
+                    <strong>{updateInfo.percent}%</strong>
+                  </div>
+                  <div style={{ width: '100%', height: 6, background: '#e2e8f0', borderRadius: 3, overflow: 'hidden' }}>
+                    <div style={{ width: `${updateInfo.percent}%`, height: '100%', background: 'var(--primary, #0284c7)', transition: 'width 0.2s' }} />
+                  </div>
+                </div>
+              )}
+              {updateInfo?.error && (
+                <div style={{ color: '#dc2626', marginTop: 4, wordBreak: 'break-word', fontSize: 11 }}>
+                  ⚠️ {updateInfo.error}
+                </div>
+              )}
             </div>
             <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-xs btn-primary" disabled={busy === 'update'} onClick={handleCheckUpdates}>
-                Check for Updates
+              <button
+                type="button"
+                className="btn btn-xs btn-primary"
+                disabled={busy === 'update' || updateInfo?.state === 'checking' || updateInfo?.state === 'downloading'}
+                onClick={handleCheckUpdates}
+              >
+                {busy === 'update' || updateInfo?.state === 'checking' ? (
+                  <>
+                    <RefreshCw size={12} className="spin" /> Checking for Updates...
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw size={12} /> Check for Updates
+                  </>
+                )}
               </button>
               {updateInfo?.state === 'available' && (
                 <button type="button" className="btn btn-xs btn-secondary" onClick={() => window.electronAPI.downloadUpdate()}>
-                  Download Update
+                  <Download size={12} /> Download Update
                 </button>
               )}
               {updateInfo?.state === 'downloaded' && (
                 <button type="button" className="btn btn-xs btn-success" onClick={() => window.electronAPI.installUpdate()}>
-                  Install &amp; Restart
+                  <RefreshCw size={12} /> Install &amp; Restart
                 </button>
               )}
             </div>

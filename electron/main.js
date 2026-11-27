@@ -6,6 +6,14 @@ const fs = require('fs');
 const { autoUpdater } = require('electron-updater');
 const { LicenseManager } = require('./licenseManager');
 
+// Load environment variables from server/.env if available
+try {
+  const envPath = path.join(__dirname, '..', 'server', '.env');
+  if (fs.existsSync(envPath)) {
+    require('dotenv').config({ path: envPath });
+  }
+} catch (_) {}
+
 let mainWindow = null;
 let serverProcess = null;
 let licenseManager = null;
@@ -149,13 +157,13 @@ function setupPrinterIPC() {
 function formatUpdaterError(err) {
   const msg = String(err?.message || err || 'Unknown updater error');
   if (/404|Cannot find latest\.yml|No published versions/i.test(msg)) {
-    return 'No GitHub Release found yet (publish a v* release with latest.yml, or set GH_TOKEN if repo is private).';
+    return 'No GitHub Release found yet. Publish a release with latest.yml on GitHub to enable updates.';
   }
-  if (/ERR_INTERNET_DISCONNECTED|ENOTFOUND|ETIMEDOUT|ECONNREFUSED|net::ERR_/i.test(msg)) {
-    return 'Cannot reach GitHub Releases while offline.';
+  if (/ERR_INTERNET_DISCONNECTED|ENOTFOUND|ETIMEDOUT|ECONNREFUSED|net::ERR_|offline/i.test(msg)) {
+    return 'Cannot reach GitHub Releases. Please check your internet connection.';
   }
   if (/401|403|Bad credentials/i.test(msg)) {
-    return 'GitHub authentication failed (check GH_TOKEN for private repo).';
+    return 'GitHub authentication failed. Check GH_TOKEN in server/.env for private repository.';
   }
   return msg.split('\n')[0].slice(0, 180);
 }
@@ -163,24 +171,26 @@ function formatUpdaterError(err) {
 function setupUpdater() {
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.forceDevUpdateConfig = true; // Allows testing updates in dev/unpacked mode
 
-  // Ensure GitHub Releases feed works cleanly (including unpacked/private repo with GH_TOKEN)
-  const updateYml = path.join(process.resourcesPath || '', 'app-update.yml');
-  const ghToken = process.env.GH_TOKEN || '';
-  if (!fs.existsSync(updateYml) || ghToken) {
-    try {
-      autoUpdater.setFeedURL({
-        provider: 'github',
-        owner: 'uzair-106',
-        repo: 'Saucy-bite-pos',
-        ...(ghToken ? { private: true, token: ghToken } : {})
-      });
-    } catch (_) {}
+  // Explicitly configure GitHub Releases feed to ensure it always uses correct repo
+  const ghToken = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
+  try {
+    autoUpdater.setFeedURL({
+      provider: 'github',
+      owner: 'uzair-106',
+      repo: 'Saucy-bite-pos',
+      ...(ghToken ? { private: true, token: ghToken } : {})
+    });
+    console.log('[Updater] Configured GitHub feed: uzair-106/Saucy-bite-pos (authenticated: ' + Boolean(ghToken) + ')');
+  } catch (feedErr) {
+    console.warn('[Updater] setFeedURL warning:', feedErr.message);
   }
 
+  // Safe sender: always checks mainWindow is alive before sending IPC
   const sendStatus = (payload) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('updater:status', payload);
+      try { mainWindow.webContents.send('updater:status', payload); } catch (_) {}
     }
   };
 
@@ -189,7 +199,11 @@ function setupUpdater() {
   autoUpdater.on('update-not-available', (info) => sendStatus({ state: 'up-to-date', version: info.version }));
   autoUpdater.on('download-progress', (prog) => sendStatus({ state: 'downloading', percent: Math.round(prog.percent || 0) }));
   autoUpdater.on('update-downloaded', (info) => sendStatus({ state: 'downloaded', version: info.version }));
-  autoUpdater.on('error', (err) => sendStatus({ state: 'error', error: formatUpdaterError(err) }));
+  autoUpdater.on('error', (err) => {
+    const friendly = formatUpdaterError(err);
+    console.warn('[Updater] Error:', friendly);
+    sendStatus({ state: 'error', error: friendly });
+  });
 
   ipcMain.handle('updater:check', async () => {
     try {
@@ -214,8 +228,8 @@ function setupUpdater() {
   });
 
   ipcMain.handle('updater:install', () => {
-    // Preserves local PostgreSQL & userData completely
-    autoUpdater.quitAndInstall(false, true);
+    // isSilent=true: no installer dialog shown; isForceRunAfter=true: relaunch after install
+    autoUpdater.quitAndInstall(true, true);
   });
 }
 
@@ -230,6 +244,9 @@ app.whenReady().then(async () => {
   licenseManager = new LicenseManager(app.getPath('userData'));
   setupPrinterIPC();
   setupLicenseIPC();
+  // setupUpdater must be called BEFORE createMainWindow so IPC handlers are
+  // registered, but the actual update check is deferred until after the window
+  // is fully loaded so sendStatus() has a live mainWindow target.
   setupUpdater();
 
   startLocalBackend();
@@ -241,10 +258,15 @@ app.whenReady().then(async () => {
 
   createMainWindow();
 
-  // Check for GitHub releases silently 5 seconds after launch if online
-  setTimeout(() => {
-    autoUpdater.checkForUpdates().catch(() => {});
-  }, 5000);
+  // Auto-check for GitHub releases silently after the renderer has fully loaded
+  // (did-finish-load fires after all assets are ready, ensuring sendStatus works)
+  mainWindow.webContents.once('did-finish-load', () => {
+    setTimeout(() => {
+      autoUpdater.checkForUpdates().catch((err) => {
+        console.warn('[Updater] Background auto-check failed:', formatUpdaterError(err));
+      });
+    }, 3000);
+  });
 });
 
 app.on('before-quit', () => {
