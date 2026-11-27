@@ -3,6 +3,17 @@ const router = express.Router();
 const pool = require('../db');
 const { authenticateToken } = require('../middleware/auth');
 
+router.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 400) {
+        try { require('../services/syncService').notifyDataMutation('items'); } catch (_) {}
+      }
+    });
+  }
+  next();
+});
+
 // GET all items with category name
 router.get('/', authenticateToken, async (req, res) => {
   try {
@@ -52,10 +63,13 @@ router.post('/', authenticateToken, async (req, res) => {
   const { category_id, name, price, image_url, size_options, status } = req.body;
   try {
     const result = await pool.query(
-      `INSERT INTO items (category_id, name, price, image_url, size_options, status)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      `INSERT INTO items (category_id, name, price, image_url, size_options, status, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NOW()) RETURNING *`,
       [category_id, name, price, image_url || '', size_options || [], status || 'Active']
     );
+    if (image_url && /^https?:\/\//i.test(image_url)) {
+      try { require('../services/syncService').downloadImageToCache(image_url).catch(() => {}); } catch (_) {}
+    }
     res.status(201).json(result.rows[0]);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -78,11 +92,14 @@ router.put('/:id', authenticateToken, async (req, res) => {
   const { category_id, name, price, image_url, size_options, status } = req.body;
   try {
     const result = await pool.query(
-      `UPDATE items SET category_id=$1, name=$2, price=$3, image_url=$4, size_options=$5, status=$6
+      `UPDATE items SET category_id=$1, name=$2, price=$3, image_url=$4, size_options=$5, status=$6, updated_at=NOW()
        WHERE id=$7 RETURNING *`,
       [category_id, name, price, image_url || '', size_options || [], status || 'Active', req.params.id]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Item not found' });
+    if (image_url && /^https?:\/\//i.test(image_url)) {
+      try { require('../services/syncService').downloadImageToCache(image_url).catch(() => {}); } catch (_) {}
+    }
     res.json(result.rows[0]);
   } catch (err) {
     res.status(500).json({ error: err.message });

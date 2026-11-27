@@ -3,9 +3,11 @@ const path = require('path');
 const crypto = require('crypto');
 const http = require('http');
 const https = require('https');
+const { EventEmitter } = require('events');
 const pool = require('../db');
+const { ensureAlignedSchema } = require('../utils/schemaAlign');
 
-// Tables included in idempotent Local -> Cloud sync (ordered by dependency)
+// Tables included in idempotent Local <-> Cloud sync (strictly ordered by FK dependency)
 const SYNC_TABLES = [
   'users',
   'categories',
@@ -28,34 +30,53 @@ const SYNC_TABLES = [
   'daily_production_consumption'
 ];
 
-// Tables pulled from Neon -> Local on initial empty DB or manual pull (ordered by FK dependency)
+// Tables pulled from Neon -> Local (ordered by FK dependency)
 const PULL_TABLES = [
-  { name: 'users', conflictKey: 'id' },
-  { name: 'system_settings', conflictKey: 'key' },
-  { name: 'categories', conflictKey: 'id' },
-  { name: 'items', conflictKey: 'id' },
-  { name: 'stock', conflictKey: 'id' },
-  { name: 'recipes', conflictKey: 'id' },
-  { name: 'discount_packages', conflictKey: 'id' },
-  { name: 'khata_customers', conflictKey: 'id' },
-  { name: 'khata_customer_discounts', conflictKey: 'id' },
-  { name: 'orders', conflictKey: 'id' },
-  { name: 'order_items', conflictKey: 'id' },
-  { name: 'transactions', conflictKey: 'id' },
-  { name: 'order_item_usage', conflictKey: 'id' },
-  { name: 'stock_history', conflictKey: 'id' },
-  { name: 'stock_waste_history', conflictKey: 'id' },
-  { name: 'khata_transactions', conflictKey: 'id' },
-  { name: 'expenses', conflictKey: 'id' },
-  { name: 'daily_closings', conflictKey: 'id' },
-  { name: 'shift_closings', conflictKey: 'id' },
-  { name: 'daily_production_consumption', conflictKey: 'id' }
+  { name: 'users', conflictKey: 'id', serial: true },
+  { name: 'system_settings', conflictKey: 'key', serial: false },
+  { name: 'categories', conflictKey: 'id', serial: true },
+  { name: 'items', conflictKey: 'id', serial: true },
+  { name: 'stock', conflictKey: 'id', serial: true },
+  { name: 'recipes', conflictKey: 'id', serial: true },
+  { name: 'discount_packages', conflictKey: 'id', serial: true },
+  { name: 'khata_customers', conflictKey: 'id', serial: true },
+  { name: 'khata_customer_discounts', conflictKey: 'id', serial: true },
+  { name: 'orders', conflictKey: 'id', serial: false },
+  { name: 'order_items', conflictKey: 'id', serial: false },
+  { name: 'transactions', conflictKey: 'id', serial: false },
+  { name: 'order_item_usage', conflictKey: 'id', serial: false },
+  { name: 'stock_history', conflictKey: 'id', serial: true },
+  { name: 'stock_waste_history', conflictKey: 'id', serial: true },
+  { name: 'khata_transactions', conflictKey: 'id', serial: false },
+  { name: 'expenses', conflictKey: 'id', serial: true },
+  { name: 'daily_closings', conflictKey: 'id', serial: true },
+  { name: 'shift_closings', conflictKey: 'id', serial: true },
+  { name: 'daily_production_consumption', conflictKey: 'id', serial: true }
 ];
 
-class SyncService {
+// Incremental pull tables (catalog + orders, ordered by FK dependency)
+const INCREMENTAL_PULL_TABLES = [
+  { name: 'users', serial: true },
+  { name: 'categories', serial: true },
+  { name: 'items', serial: true },
+  { name: 'stock', serial: true },
+  { name: 'recipes', serial: true },
+  { name: 'discount_packages', serial: true },
+  { name: 'khata_customers', serial: true },
+  { name: 'khata_customer_discounts', serial: true },
+  { name: 'orders', serial: false },
+  { name: 'order_items', serial: false },
+  { name: 'transactions', serial: false },
+  { name: 'order_item_usage', serial: false },
+  { name: 'khata_transactions', serial: false }
+];
+
+class SyncService extends EventEmitter {
   constructor() {
+    super();
     this.config = {
-      schedule: 'on_connect', // 'quick' | 'on_connect' | 'hourly' | 'daily' | 'weekly' | 'manual'
+      onlineSync: true,
+      schedule: 'quick', // 'quick' | 'on_connect' | 'hourly' | 'daily' | 'weekly' | 'manual'
       paused: false,
       lastSyncAt: null,
       lastOrderPullAt: null,
@@ -68,6 +89,11 @@ class SyncService {
     this.quickPushTimer = null;
     this.isSyncing = false;
     this.initialized = false;
+    this.neonAligned = false;
+  }
+
+  isOnlineSyncEnabled() {
+    return Boolean(this.config.onlineSync && !this.config.paused);
   }
 
   addLog(level, message) {
@@ -80,66 +106,86 @@ class SyncService {
     if (this.logs.length > 50) this.logs.length = 50;
   }
 
+  async ensureNeonAligned(cloudPool) {
+    if (this.neonAligned || !cloudPool) return;
+    await ensureAlignedSchema(cloudPool, 'Neon');
+    this.neonAligned = true;
+  }
+
   async init() {
     if (this.initialized) return;
     try {
-      // Ensure sync tracking columns exist idempotently without altering existing behavior
-      for (const tbl of SYNC_TABLES) {
-        await pool.query(`ALTER TABLE ${tbl} ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()`).catch(() => {});
-        await pool.query(`ALTER TABLE ${tbl} ADD COLUMN IF NOT EXISTS synced_at TIMESTAMPTZ`).catch(() => {});
-        await pool.query(`ALTER TABLE ${tbl} ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN DEFAULT false`).catch(() => {});
-      }
-
-      await pool.query(`
-        CREATE TABLE IF NOT EXISTS sync_queue (
-          id SERIAL PRIMARY KEY,
-          table_name VARCHAR(100) NOT NULL,
-          record_id INTEGER NOT NULL,
-          action VARCHAR(20) NOT NULL DEFAULT 'UPSERT',
-          retry_count INTEGER NOT NULL DEFAULT 0,
-          last_error TEXT,
-          created_at TIMESTAMPTZ DEFAULT NOW(),
-          UNIQUE (table_name, record_id)
-        )
-      `);
-
-      const savedCfg = await pool.query("SELECT value FROM system_settings WHERE key = 'desktop_sync_config'");
-      if (savedCfg.rows[0]?.value) {
-        this.config = { ...this.config, ...savedCfg.rows[0].value };
-      }
-
-      // First-run hydration: if local users/items/categories are empty, pull from Neon -> Local
-      await this.pullFromCloud({ onlyIfUsersEmpty: true }).catch((err) => {
-        this.addLog('warn', `Initial Neon pull skipped/warning: ${err.message}`);
+      await ensureAlignedSchema(pool, 'Local').catch((err) => {
+        this.addLog('warn', `Local schema align warning: ${err.message}`);
       });
+
+      const savedCfg = await pool.query("SELECT value FROM system_settings WHERE key = 'desktop_sync_config'").catch(() => ({ rows: [] }));
+      if (savedCfg.rows[0]?.value) {
+        const val = savedCfg.rows[0].value;
+        this.config = {
+          ...this.config,
+          ...val,
+          onlineSync: val.onlineSync !== undefined ? Boolean(val.onlineSync) : !Boolean(val.paused),
+          paused: val.paused !== undefined ? Boolean(val.paused) : (val.onlineSync === false)
+        };
+      }
+
+      // First-run hydration ONLY when Online Sync Mode is enabled
+      if (this.isOnlineSyncEnabled()) {
+        await this.pullFromCloud({ onlyIfUsersEmpty: true }).catch((err) => {
+          this.addLog('warn', `Initial Neon pull skipped/warning: ${err.message}`);
+        });
+      }
 
       this.initialized = true;
       this.applySchedule();
-      this.addLog('info', `SyncService initialized (schedule=${this.config.schedule}, paused=${this.config.paused})`);
+      this.addLog('info', `SyncService initialized (mode=${this.isOnlineSyncEnabled() ? 'Online Sync' : 'Desktop-Only Local'}, schedule=${this.config.schedule})`);
     } catch (err) {
       this.addLog('warn', `SyncService init warning: ${err.message}`);
     }
   }
 
   async updateConfig(newCfg) {
-    this.config = { ...this.config, ...newCfg };
+    const next = { ...this.config, ...newCfg };
+    if (newCfg.onlineSync !== undefined) {
+      next.onlineSync = Boolean(newCfg.onlineSync);
+      next.paused = !next.onlineSync;
+      if (next.onlineSync && (!newCfg.schedule && (next.schedule === 'manual' || next.schedule === 'on_connect'))) {
+        next.schedule = 'quick';
+      }
+    } else if (newCfg.paused !== undefined) {
+      next.paused = Boolean(newCfg.paused);
+      next.onlineSync = !next.paused;
+    }
+    this.config = next;
+
     await pool.query(
       `INSERT INTO system_settings (key, value, updated_at)
        VALUES ('desktop_sync_config', $1, NOW())
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
       [JSON.stringify(this.config)]
     ).catch(() => {});
+
     this.applySchedule();
-    this.addLog('info', `Sync config updated: schedule=${this.config.schedule}, paused=${this.config.paused}`);
+    this.addLog('info', `Mode updated: ${this.isOnlineSyncEnabled() ? 'Online Sync Mode' : 'Desktop-Only Local Mode'} (schedule=${this.config.schedule})`);
+
+    // When switching Online Sync Mode ON, immediately trigger an incremental sync
+    if (this.isOnlineSyncEnabled() && (newCfg.onlineSync === true || newCfg.paused === false)) {
+      this.runQuickOrderSync({ reason: 'mode-enabled' }).catch(() => {});
+    }
     return this.config;
   }
 
-  notifyOrderMutation() {
-    if (this.config.paused || this.config.schedule !== 'quick') return;
+  notifyDataMutation(sourceTable = 'orders') {
+    if (!this.isOnlineSyncEnabled()) return;
     if (this.quickPushTimer) clearTimeout(this.quickPushTimer);
     this.quickPushTimer = setTimeout(() => {
-      this.runQuickOrderSync({ reason: 'order-mutation' }).catch(() => {});
-    }, 400);
+      this.runQuickOrderSync({ reason: `mutation:${sourceTable}` }).catch(() => {});
+    }, 100);
+  }
+
+  notifyOrderMutation() {
+    this.notifyDataMutation('orders');
   }
 
   applySchedule() {
@@ -147,17 +193,17 @@ class SyncService {
       clearInterval(this.timer);
       this.timer = null;
     }
-    if (this.config.paused) return;
+    if (!this.isOnlineSyncEnabled()) return;
 
     if (this.config.schedule === 'quick') {
       this.timer = setInterval(() => {
         this.runQuickOrderSync({ reason: 'scheduled:quick' }).catch(() => {});
-      }, 10 * 1000);
+      }, 5 * 1000);
       return;
     }
 
     const intervals = {
-      on_connect: 2 * 60 * 1000, // poll connectivity every 2 min
+      on_connect: 15 * 1000,
       hourly: 60 * 60 * 1000,
       daily: 24 * 60 * 60 * 1000,
       weekly: 7 * 24 * 60 * 60 * 1000
@@ -186,7 +232,7 @@ class SyncService {
     const unsynced = await pool.query(
       `SELECT * FROM ${tbl}
        WHERE synced_at IS NULL OR updated_at > synced_at
-       ORDER BY id ASC
+       ORDER BY updated_at ASC NULLS LAST, id ASC
        LIMIT $1`,
       [limit]
     );
@@ -209,7 +255,7 @@ class SyncService {
           values
         );
         await pool.query(`UPDATE ${tbl} SET synced_at = NOW() WHERE id = $1`, [row.id]);
-        await pool.query('DELETE FROM sync_queue WHERE table_name = $1 AND record_id = $2', [tbl, row.id]).catch(() => {});
+        await pool.query('DELETE FROM sync_queue WHERE table_name = $1 AND record_id = $2', [tbl, String(row.id)]).catch(() => {});
         count++;
       } catch (rowErr) {
         await pool.query(
@@ -217,20 +263,21 @@ class SyncService {
            VALUES ($1, $2, 'UPSERT', 1, $3)
            ON CONFLICT (table_name, record_id)
            DO UPDATE SET retry_count = sync_queue.retry_count + 1, last_error = EXCLUDED.last_error`,
-          [tbl, row.id, rowErr.message]
+          [tbl, String(row.id), rowErr.message]
         ).catch(() => {});
       }
     }
     return count;
   }
 
-  async _pullRecentOrders(cloudPool) {
+  async _pullIncrementalFromCloud(cloudPool) {
     let pulled = 0;
+    const changedTables = new Set();
     const since = this.config.lastOrderPullAt
       ? new Date(new Date(this.config.lastOrderPullAt).getTime() - 60000).toISOString()
       : new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
 
-    for (const tbl of ['orders', 'order_items', 'transactions']) {
+    for (const { name: tbl, serial } of INCREMENTAL_PULL_TABLES) {
       const [localColsRes, cloudColsRes] = await Promise.all([
         pool.query(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`, [tbl]),
         cloudPool.query(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`, [tbl])
@@ -245,31 +292,51 @@ class SyncService {
       const timeCol = hasUpdatedAt ? 'updated_at' : (hasCreatedAt ? 'created_at' : null);
 
       const q = timeCol
-        ? `SELECT ${sharedCols.join(', ')} FROM ${tbl} WHERE ${timeCol} >= $1 ORDER BY id DESC LIMIT 100`
-        : `SELECT ${sharedCols.join(', ')} FROM ${tbl} ORDER BY id DESC LIMIT 100`;
+        ? `SELECT ${sharedCols.join(', ')} FROM ${tbl} WHERE ${timeCol} >= $1 ORDER BY ${timeCol} ASC LIMIT 200`
+        : `SELECT ${sharedCols.join(', ')} FROM ${tbl} ORDER BY id DESC LIMIT 200`;
       const cloudRows = timeCol ? await cloudPool.query(q, [since]) : await cloudPool.query(q);
       const hasLocalUpdated = localSet.has('updated_at');
       const hasLocalSynced = localSet.has('synced_at');
 
+      let tablePulled = 0;
       for (const row of cloudRows.rows) {
         const placeholders = sharedCols.map((_, idx) => `$${idx + 1}`).join(', ');
         const updates = sharedCols.filter(c => c !== 'id').map(c => `${c} = EXCLUDED.${c}`).join(', ');
         const whereGuard = hasLocalUpdated && sharedCols.includes('updated_at')
-          ? ` WHERE ${tbl}.updated_at IS NULL OR EXCLUDED.updated_at >= ${tbl}.updated_at`
+          ? ` WHERE ${tbl}.updated_at IS NULL OR EXCLUDED.updated_at > ${tbl}.updated_at`
           : '';
-        await pool.query(
-          `INSERT INTO ${tbl} (${sharedCols.join(', ')}${hasLocalSynced ? ', synced_at' : ''})
-           VALUES (${placeholders}${hasLocalSynced ? ', NOW()' : ''})
-           ON CONFLICT (id) DO UPDATE SET ${updates || 'id = EXCLUDED.id'}${hasLocalSynced ? ', synced_at = NOW()' : ''}${whereGuard}`,
-          sharedCols.map(c => row[c])
-        ).catch(() => {});
-        pulled++;
+        try {
+          const res = await pool.query(
+            `INSERT INTO ${tbl} (${sharedCols.join(', ')}${hasLocalSynced ? ', synced_at' : ''})
+             VALUES (${placeholders}${hasLocalSynced ? ', NOW()' : ''})
+             ON CONFLICT (id) DO UPDATE SET ${updates || 'id = EXCLUDED.id'}${hasLocalSynced ? ', synced_at = NOW()' : ''}${whereGuard}`,
+            sharedCols.map(c => row[c])
+          );
+          if (res.rowCount > 0) {
+            pulled++;
+            tablePulled++;
+          }
+        } catch (err) {
+          this.addLog('warn', `Pull upsert warning (${tbl}): ${err.message}`);
+        }
       }
 
-      await pool.query(
-        `SELECT setval(pg_get_serial_sequence($1, 'id'), COALESCE((SELECT MAX(id) FROM ${tbl}), 1), true)`,
-        [tbl]
-      ).catch(() => {});
+      if (tablePulled > 0) {
+        changedTables.add(tbl);
+        if (serial) {
+          await pool.query(
+            `SELECT setval(pg_get_serial_sequence($1, 'id'), COALESCE((SELECT MAX(id) FROM ${tbl}), 1), true)`,
+            [tbl]
+          ).catch(() => {});
+        }
+      }
+    }
+
+    if (changedTables.has('items')) {
+      this.cacheProductImages().catch(() => {});
+    }
+    if (pulled > 0) {
+      this.emit('sync-pulled', { pulled, tables: Array.from(changedTables) });
     }
 
     this.config.lastOrderPullAt = new Date().toISOString();
@@ -277,24 +344,26 @@ class SyncService {
   }
 
   async runQuickOrderSync({ reason = 'quick' } = {}) {
-    if (this.config.paused || this.isSyncing) return { skipped: true };
+    if (!this.isOnlineSyncEnabled() || this.isSyncing) return { skipped: true };
     const cloudPool = pool.getCloudPool();
     if (!cloudPool) return { skipped: true, error: 'Cloud PostgreSQL URL not configured.' };
 
     this.isSyncing = true;
     try {
       await cloudPool.query('SELECT 1');
+      await this.ensureNeonAligned(cloudPool);
+
       let pushed = 0;
-      for (const tbl of ['orders', 'order_items', 'transactions']) {
-        pushed += await this._pushTableRows(cloudPool, tbl, 100);
+      for (const tbl of SYNC_TABLES) {
+        pushed += await this._pushTableRows(cloudPool, tbl, 150);
       }
-      const pulled = await this._pullRecentOrders(cloudPool);
+      const pulled = await this._pullIncrementalFromCloud(cloudPool);
       if (pushed > 0 || pulled > 0) {
         this.config.lastSyncAt = new Date().toISOString();
         this.config.lastStatus = 'success';
         this.config.lastError = null;
         this.config.lastSyncedCount = pushed + pulled;
-        this.addLog('info', `Quick order sync (${reason}): pushed ${pushed}, pulled ${pulled}.`);
+        this.addLog('info', `Instant sync (${reason}): pushed ${pushed}, pulled ${pulled}.`);
       }
       return { success: true, pushed, pulled };
     } catch (err) {
@@ -307,8 +376,8 @@ class SyncService {
   }
 
   async runSync({ reason = 'manual' } = {}) {
-    if (this.config.paused && reason !== 'manual') {
-      return { skipped: true, reason: 'Sync is paused' };
+    if (!this.isOnlineSyncEnabled() && reason !== 'manual') {
+      return { skipped: true, reason: 'Desktop-Only Local Mode is active' };
     }
     if (this.isSyncing) {
       return { skipped: true, reason: 'Sync already in progress' };
@@ -327,25 +396,26 @@ class SyncService {
 
     try {
       await cloudPool.query('SELECT 1');
+      await this.ensureNeonAligned(cloudPool);
 
-      // If local DB is still missing core catalog/users, hydrate from Neon first
+      // Hydrate missing core catalog/users first if needed
       await this._pullFromCloudInternal(cloudPool, { onlyIfUsersEmpty: true }).catch((err) => {
         this.addLog('warn', `Pre-sync Neon pull warning: ${err.message}`);
       });
 
       for (const tbl of SYNC_TABLES) {
-        syncedCount += await this._pushTableRows(cloudPool, tbl, 200);
+        syncedCount += await this._pushTableRows(cloudPool, tbl, 500);
       }
 
-      // Also pull recent website orders into Local PostgreSQL
-      syncedCount += await this._pullRecentOrders(cloudPool).catch(() => 0);
+      // Pull incremental updates (catalog, stock, recipes, orders) from Neon -> Local
+      syncedCount += await this._pullIncrementalFromCloud(cloudPool).catch(() => 0);
 
       this.config.lastSyncAt = new Date().toISOString();
       this.config.lastStatus = 'success';
       this.config.lastError = null;
       this.config.lastSyncedCount = syncedCount;
       await this.updateConfig(this.config);
-      this.addLog('info', `Sync (${reason}) completed: ${syncedCount} record(s) upserted.`);
+      this.addLog('info', `Sync (${reason}) completed: ${syncedCount} record(s) synced.`);
       return { success: true, syncedCount, lastSyncAt: this.config.lastSyncAt };
     } catch (err) {
       this.config.lastStatus = 'error';
@@ -360,6 +430,13 @@ class SyncService {
   getProductImageCacheDir() {
     const base = process.env.USER_DATA_PATH || path.join(__dirname, '..', 'cache');
     const dir = path.join(base, 'product-images');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  getLocalImagesDir() {
+    const base = process.env.USER_DATA_PATH || path.join(__dirname, '..', 'uploads');
+    const dir = path.join(base, 'local-images');
     fs.mkdirSync(dir, { recursive: true });
     return dir;
   }
@@ -443,6 +520,8 @@ class SyncService {
       }
     }
 
+    await this.ensureNeonAligned(cloudPool);
+
     let pulledCount = 0;
     for (const tbl of PULL_TABLES) {
       const tableName = tbl.name;
@@ -468,6 +547,10 @@ class SyncService {
       const hasSyncedAt = localCols.has('synced_at');
 
       for (const row of cloudRowsRes.rows) {
+        // Never overwrite local desktop sync/db configuration from cloud
+        if (tableName === 'system_settings' && ['desktop_sync_config', 'desktop_db_config'].includes(row.key)) {
+          continue;
+        }
         const placeholders = sharedCols.map((_, idx) => `$${idx + 1}`).join(', ');
         const updates = sharedCols
           .filter(c => c !== conflictKey)
@@ -485,7 +568,7 @@ class SyncService {
         pulledCount++;
       }
 
-      if (conflictKey === 'id') {
+      if (tbl.serial && conflictKey === 'id') {
         await pool.query(
           `SELECT setval(pg_get_serial_sequence($1, 'id'), COALESCE((SELECT MAX(id) FROM ${tableName}), 1), true)`,
           [tableName]
@@ -494,6 +577,9 @@ class SyncService {
     }
 
     await this.cacheProductImages();
+    if (pulledCount > 0) {
+      this.emit('sync-pulled', { pulled: pulledCount, tables: PULL_TABLES.map(t => t.name) });
+    }
     return { success: true, pulledCount };
   }
 
@@ -534,6 +620,7 @@ class SyncService {
   getStatus() {
     return {
       ...this.config,
+      onlineSync: this.isOnlineSyncEnabled(),
       isSyncing: this.isSyncing,
       logs: this.logs
     };

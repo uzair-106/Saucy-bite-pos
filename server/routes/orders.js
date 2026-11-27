@@ -1,14 +1,15 @@
 const express = require('express');
 const router = express.Router();
+const crypto = require('crypto');
 const pool = require('../db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
 
-// Trigger near-instant background push when Quick sync mode is active
+// Trigger near-instant background push when Online Sync Mode is active
 router.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     res.on('finish', () => {
       if (res.statusCode >= 200 && res.statusCode < 400) {
-        try { require('../services/syncService').notifyOrderMutation(); } catch (_) {}
+        try { require('../services/syncService').notifyDataMutation('orders'); } catch (_) {}
       }
     });
   }
@@ -161,8 +162,8 @@ async function deductStock(orderId, client) {
         );
 
         await client.query(
-          'INSERT INTO order_item_usage (order_item_id, stock_history_id, quantity_used, cost_at_time) VALUES ($1, $2, $3, $4)',
-          [det.order_item_id, batch.id, take, batch.price_per_unit]
+          'INSERT INTO order_item_usage (id, order_item_id, stock_history_id, quantity_used, cost_at_time, updated_at) VALUES ($1, $2, $3, $4, $5, NOW())',
+          [crypto.randomUUID(), det.order_item_id, batch.id, take, batch.price_per_unit]
         );
 
         if (batch.remaining_quantity <= 0) {
@@ -175,8 +176,8 @@ async function deductStock(orderId, client) {
         const latestBatch = batches.rows[batches.rows.length - 1];
         const costAtTime = latestBatch ? latestBatch.price_per_unit : 0;
         await client.query(
-          'INSERT INTO order_item_usage (order_item_id, stock_history_id, quantity_used, cost_at_time) VALUES ($1, $2, $3, $4)',
-          [det.order_item_id, latestBatch ? latestBatch.id : null, neededForDetail, costAtTime]
+          'INSERT INTO order_item_usage (id, order_item_id, stock_history_id, quantity_used, cost_at_time, updated_at) VALUES ($1, $2, $3, $4, $5, NOW())',
+          [crypto.randomUUID(), det.order_item_id, latestBatch ? latestBatch.id : null, neededForDetail, costAtTime]
         );
       }
     }
@@ -306,7 +307,11 @@ router.post('/', authenticateToken, async (req, res) => {
       console.warn('Could not read pos_discount settings for slip number:', setErr.message);
     }
 
+    const orderSource = process.env.ELECTRON_DESKTOP === 'true' ? 'D' : 'W';
+    const orderId = crypto.randomUUID();
+
     let slipNumber = null;
+    let orderNumber = null;
     if (enableSlip) {
       if (customNext !== null) {
         slipNumber = customNext;
@@ -320,36 +325,49 @@ router.post('/', authenticateToken, async (req, res) => {
           console.warn('Could not auto-increment nextSlipNumber in system_settings:', updErr.message);
         }
       } else {
-        // Calculate resetting slip number based on last daily closing
+        // Calculate resetting sequential number per source (-D for Desktop, -W for Web) based on last daily closing
         const closingResult = await client.query('SELECT MAX(created_at) as last_closing FROM daily_closings');
         const lastClosing = closingResult.rows[0]?.last_closing;
 
-        let slipQuery = `SELECT COALESCE(MAX(slip_number), 0) + 1 as next_slip FROM orders`;
-        const queryParams = [];
+        let slipQuery = `
+          SELECT COALESCE(MAX(NULLIF(regexp_replace(order_number, '-[WD]$', ''), '')::int), COALESCE(MAX(slip_number), 0)) + 1 AS next_slip
+          FROM orders
+          WHERE (order_number LIKE '%-' || $1 OR order_number IS NULL)
+        `;
+        const queryParams = [orderSource];
         if (lastClosing) {
-          slipQuery += ` WHERE created_at > $1`;
+          slipQuery += ` AND created_at > $2`;
           queryParams.push(lastClosing);
         } else {
-          slipQuery += ` WHERE created_at >= CURRENT_DATE`;
+          slipQuery += ` AND created_at >= CURRENT_DATE`;
         }
         const slipResult = await client.query(slipQuery, queryParams);
         slipNumber = slipResult.rows[0]?.next_slip || 1;
       }
+      orderNumber = `${slipNumber}-${orderSource}`;
+    } else {
+      // Even if slip numbering is disabled, assign a conflict-free sequential order_number
+      const seqRes = await client.query(
+        `SELECT COALESCE(MAX(NULLIF(regexp_replace(order_number, '-[WD]$', ''), '')::int), 0) + 1 AS next_num
+         FROM orders WHERE order_number LIKE '%-' || $1`,
+        [orderSource]
+      );
+      orderNumber = `${seqRes.rows[0]?.next_num || 1}-${orderSource}`;
     }
 
-    // Insert order with khata_customer_id and discount_details
+    // Insert order with UUID id, conflict-free order_number (-W / -D), khata_customer_id and discount_details
     const orderResult = await client.query(
       `INSERT INTO orders (
-        subtotal, tax, grand_total, status, customer_name, customer_phone, 
+        id, subtotal, tax, grand_total, status, customer_name, customer_phone, 
         customer_address, discount, client_order_id, cancel_requested, cancel_reason, 
-        slip_number, is_edited, order_type, table_number, order_taker, delivery_boy, 
-        order_note, khata_customer_id, discount_details
+        slip_number, order_number, order_source, is_edited, order_type, table_number, order_taker, delivery_boy, 
+        order_note, khata_customer_id, discount_details, updated_at
       ) 
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, FALSE, NULL, $10, FALSE, $11, $12, $13, $14, $15, $16, $17) 
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, NULL, $11, $12, $13, FALSE, $14, $15, $16, $17, $18, $19, $20, NOW()) 
       RETURNING *`,
       [
-        subtotal, tax, grand_total, status, customer_name || null, customer_phone || null, 
-        customer_address || null, discount || 0, client_order_id || null, slipNumber, 
+        orderId, subtotal, tax, grand_total, status, customer_name || null, customer_phone || null, 
+        customer_address || null, discount || 0, client_order_id || null, slipNumber, orderNumber, orderSource,
         order_type || 'Delivery / Takeaway', table_number || null, order_taker || null, 
         delivery_boy || null, order_note || null, khata_customer_id ? parseInt(khata_customer_id) : null,
         discount_details ? JSON.stringify(discount_details) : '{}'
@@ -357,20 +375,27 @@ router.post('/', authenticateToken, async (req, res) => {
     );
     const order = orderResult.rows[0];
 
-    // Insert order items
+    // Insert order items (ensure item_id exists in local items table to prevent FK errors)
     for (const item of items) {
+      let validItemId = item.id || null;
+      if (validItemId !== null) {
+        const itemCheck = await client.query('SELECT id FROM items WHERE id = $1', [validItemId]);
+        if (itemCheck.rows.length === 0) {
+          validItemId = null;
+        }
+      }
       await client.query(
-        `INSERT INTO order_items (order_id, item_id, item_name, qty, unit_price) 
-         VALUES ($1, $2, $3, $4, $5)`,
-        [order.id, item.id, item.name, item.qty, item.price]
+        `INSERT INTO order_items (id, order_id, item_id, item_name, qty, unit_price, updated_at) 
+         VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+        [crypto.randomUUID(), order.id, validItemId, item.name, item.qty, item.price]
       );
     }
 
     // Insert transaction
     await client.query(
-      `INSERT INTO transactions (order_id, payment_method, amount) 
-       VALUES ($1, $2, $3)`,
-      [order.id, payment_method || 'Cash', grand_total]
+      `INSERT INTO transactions (id, order_id, payment_method, amount, updated_at) 
+       VALUES ($1, $2, $3, $4, NOW())`,
+      [crypto.randomUUID(), order.id, payment_method || 'Cash', grand_total]
     );
 
     // If Khata: Update customer account and record credit transaction
@@ -391,15 +416,16 @@ router.post('/', authenticateToken, async (req, res) => {
 
       await client.query(`
         INSERT INTO khata_transactions (
-          customer_id, order_id, type, amount, balance_after, payment_method, notes, recorded_by
+          id, customer_id, order_id, type, amount, balance_after, payment_method, notes, recorded_by, updated_at
         )
-        VALUES ($1, $2, 'Credit', $3, $4, 'Khata', $5, $6)
+        VALUES ($1, $2, $3, 'Credit', $4, $5, 'Khata', $6, $7, NOW())
       `, [
+        crypto.randomUUID(),
         khata_customer_id,
         order.id,
         parseFloat(grand_total),
         newBalance,
-        `Order #${slipNumber || order.id}`,
+        `Order #${orderNumber || slipNumber || order.id}`,
         req.user?.username || 'Staff'
       ]);
     }
@@ -451,8 +477,8 @@ router.get('/', authenticateToken, async (req, res) => {
     const result = await pool.query(query, params);
 
     if (result.rows.length > 0) {
-      const orderIds = result.rows.map(r => parseInt(r.id, 10));
-      const itemsResult = await pool.query('SELECT * FROM order_items WHERE order_id = ANY($1::int[])', [orderIds]);
+      const orderIds = result.rows.map(r => r.id);
+      const itemsResult = await pool.query('SELECT * FROM order_items WHERE order_id = ANY($1::uuid[])', [orderIds]);
       const itemsByOrder = {};
       itemsResult.rows.forEach(item => {
         if (!itemsByOrder[item.order_id]) itemsByOrder[item.order_id] = [];
@@ -542,7 +568,7 @@ router.patch('/:id/status', authenticateToken, async (req, res) => {
   const { status } = req.body;
   try {
     const result = await pool.query(
-      'UPDATE orders SET status=$1 WHERE id=$2 RETURNING *',
+      'UPDATE orders SET status=$1, updated_at=NOW() WHERE id=$2 RETURNING *',
       [status, req.params.id]
     );
     res.json(result.rows[0]);
@@ -571,7 +597,8 @@ router.patch('/:id/pay', authenticateToken, async (req, res) => {
     const orderResult = await client.query(
       `UPDATE orders 
        SET status = 'Completed',
-           khata_customer_id = COALESCE($1, khata_customer_id)
+           khata_customer_id = COALESCE($1, khata_customer_id),
+           updated_at = NOW()
        WHERE id = $2 RETURNING *`,
       [khata_customer_id ? parseInt(khata_customer_id) : null, req.params.id]
     );
@@ -584,7 +611,7 @@ router.patch('/:id/pay', authenticateToken, async (req, res) => {
     
     // Update transaction
     await client.query(
-      `UPDATE transactions SET payment_method = $1 WHERE order_id = $2`,
+      `UPDATE transactions SET payment_method = $1, updated_at = NOW() WHERE order_id = $2`,
       [payment_method, req.params.id]
     );
 
@@ -605,15 +632,16 @@ router.patch('/:id/pay', authenticateToken, async (req, res) => {
 
         await client.query(`
           INSERT INTO khata_transactions (
-            customer_id, order_id, type, amount, balance_after, payment_method, notes, recorded_by
+            id, customer_id, order_id, type, amount, balance_after, payment_method, notes, recorded_by, updated_at
           )
-          VALUES ($1, $2, 'Credit', $3, $4, 'Khata', $5, $6)
+          VALUES ($1, $2, $3, 'Credit', $4, $5, 'Khata', $6, $7, NOW())
         `, [
+          crypto.randomUUID(),
           targetCustId,
           order.id,
           grandTotal,
           newBalance,
-          `Order #${order.slip_number || order.id}`,
+          `Order #${order.order_number || order.slip_number || order.id}`,
           req.user?.username || 'Staff'
         ]);
       }
@@ -654,7 +682,7 @@ router.patch('/:id/void', authenticateToken, async (req, res) => {
     
     // Update order status and clear cancellation request if any
     const orderResult = await client.query(
-      `UPDATE orders SET status = $1, cancel_requested = FALSE, cancel_reason = $2 WHERE id = $3 RETURNING *`,
+      `UPDATE orders SET status = $1, cancel_requested = FALSE, cancel_reason = $2, updated_at = NOW() WHERE id = $3 RETURNING *`,
       [updateTo, reason || null, req.params.id]
     );
     
@@ -665,7 +693,7 @@ router.patch('/:id/void', authenticateToken, async (req, res) => {
     
     // Update transaction
     await client.query(
-      `UPDATE transactions SET payment_method = $1 WHERE order_id = $2`,
+      `UPDATE transactions SET payment_method = $1, updated_at = NOW() WHERE order_id = $2`,
       [updateTo, req.params.id]
     );
     
@@ -697,7 +725,7 @@ router.patch('/:id/request-cancel', authenticateToken, async (req, res) => {
     }
 
     const result = await pool.query(
-      'UPDATE orders SET cancel_requested = TRUE, cancel_reason = $1 WHERE id = $2 RETURNING *',
+      'UPDATE orders SET cancel_requested = TRUE, cancel_reason = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
       [reason || 'No reason provided', req.params.id]
     );
     res.json({ success: true, order: result.rows[0] });
@@ -716,7 +744,7 @@ router.patch('/:id/handle-cancel-request', authenticateToken, isAdmin, async (re
     if (action === 'approve') {
        // Similar to void but specifically for requests
        const orderResult = await client.query(
-         `UPDATE orders SET status = 'Cancelled', cancel_requested = FALSE, cancel_reason = NULL WHERE id = $1 RETURNING *`,
+         `UPDATE orders SET status = 'Cancelled', cancel_requested = FALSE, cancel_reason = NULL, updated_at = NOW() WHERE id = $1 RETURNING *`,
          [req.params.id]
        );
        if (orderResult.rows.length === 0) {
@@ -724,7 +752,7 @@ router.patch('/:id/handle-cancel-request', authenticateToken, isAdmin, async (re
          return res.status(404).json({ error: 'Order not found' });
        }
        await client.query(
-         `UPDATE transactions SET payment_method = 'Cancelled' WHERE order_id = $1`,
+         `UPDATE transactions SET payment_method = 'Cancelled', updated_at = NOW() WHERE order_id = $1`,
          [req.params.id]
        );
        await client.query('COMMIT');
@@ -732,7 +760,7 @@ router.patch('/:id/handle-cancel-request', authenticateToken, isAdmin, async (re
     } else {
        // Reject: Just clear the request
        const result = await pool.query(
-         'UPDATE orders SET cancel_requested = FALSE, cancel_reason = NULL WHERE id = $1 RETURNING *',
+         'UPDATE orders SET cancel_requested = FALSE, cancel_reason = NULL, updated_at = NOW() WHERE id = $1 RETURNING *',
          [req.params.id]
        );
        await client.query('COMMIT');
@@ -894,7 +922,8 @@ router.put('/:id', authenticateToken, async (req, res) => {
            customer_name = $5, customer_phone = $6, customer_address = $7, discount = $8, client_order_id = $9,
            order_type = $10, table_number = $11, order_taker = $12, delivery_boy = $13,
            order_note = $14,
-           is_edited = TRUE, slip_number = COALESCE(slip_number, $16)
+           is_edited = TRUE, slip_number = COALESCE(slip_number, $16),
+           updated_at = NOW()
        WHERE id = $15`,
       [subtotal, tax, grand_total, status, customer_name || null, customer_phone || null, customer_address || null, discount || 0, client_order_id || null, order_type || 'Delivery / Takeaway', table_number || null, order_taker || null, delivery_boy || null, order_note || null, req.params.id, slipNumber]
     );
@@ -902,17 +931,22 @@ router.put('/:id', authenticateToken, async (req, res) => {
     // Replace order items: Delete existing and insert new
     await client.query('DELETE FROM order_items WHERE order_id = $1', [req.params.id]);
     for (const item of items) {
+      let validItemId = item.id || null;
+      if (validItemId !== null) {
+        const itemCheck = await client.query('SELECT id FROM items WHERE id = $1', [validItemId]);
+        if (itemCheck.rows.length === 0) validItemId = null;
+      }
       await client.query(
-        `INSERT INTO order_items (order_id, item_id, item_name, qty, unit_price) 
-         VALUES ($1, $2, $3, $4, $5)`,
-        [req.params.id, item.id, item.name, item.qty, item.price]
+        `INSERT INTO order_items (id, order_id, item_id, item_name, qty, unit_price, updated_at) 
+         VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+        [crypto.randomUUID(), req.params.id, validItemId, item.name, item.qty, item.price]
       );
     }
 
     // Update transaction
     await client.query(
       `UPDATE transactions 
-       SET payment_method = $1, amount = $2 
+       SET payment_method = $1, amount = $2, updated_at = NOW()
        WHERE order_id = $3`,
       [payment_method || 'Cash', grand_total, req.params.id]
     );

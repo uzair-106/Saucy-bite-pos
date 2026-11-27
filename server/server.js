@@ -2,54 +2,15 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const pool = require('./db');
+const { ensureAlignedSchema } = require('./utils/schemaAlign');
 
-// Database initialization (reloaded)
+// Database initialization & schema alignment
 (async () => {
   try {
-    await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS client_order_id UUID UNIQUE');
-    await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS delay_alert_dismissed BOOLEAN DEFAULT FALSE');
-    try { await pool.query('ALTER TABLE orders RENAME COLUMN waiter_name TO order_taker'); } catch(e) {}
-    // Ensure all stock alert columns exist
-    await pool.query('ALTER TABLE stock ADD COLUMN IF NOT EXISTS low_stock_threshold NUMERIC(10,3) DEFAULT 0');
-    await pool.query('ALTER TABLE stock ADD COLUMN IF NOT EXISTS low_stock_at TIMESTAMP');
-    await pool.query('ALTER TABLE stock ADD COLUMN IF NOT EXISTS is_dismissed BOOLEAN DEFAULT FALSE');
-
-    
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS system_settings (
-        key VARCHAR(100) PRIMARY KEY,
-        value JSONB NOT NULL,
-        updated_at TIMESTAMP DEFAULT NOW()
-      )
-    `);
-    
-    // Ensure non-negative check on stock_history if desired, but allow negative stock in stock table for allow_negative policy
-    await pool.query(`
-      DO $$ BEGIN
-        BEGIN ALTER TABLE stock DROP CONSTRAINT IF EXISTS stock_quantity_non_negative;
-        EXCEPTION WHEN undefined_object THEN NULL; END;
-      END $$;
-    `);
-
-    // Per-size recipe support: add size_label column and update unique constraint
-    await pool.query('ALTER TABLE recipes ADD COLUMN IF NOT EXISTS size_label VARCHAR(50)');
-    await pool.query(`
-      DO $$ BEGIN
-        -- Drop old unique constraint on (item_id, stock_id) if still exists
-        BEGIN ALTER TABLE recipes DROP CONSTRAINT IF EXISTS recipes_item_id_stock_id_key;
-        EXCEPTION WHEN OTHERS THEN NULL; END;
-        -- Create new unique index treating NULL size_label as '' (all sizes)
-        BEGIN
-          CREATE UNIQUE INDEX recipes_item_stock_size_unique
-          ON recipes (item_id, stock_id, COALESCE(size_label, ''));
-        EXCEPTION WHEN duplicate_table THEN NULL; END;
-      END $$;
-    `);
-
+    await ensureAlignedSchema(pool, process.env.ELECTRON_DESKTOP === 'true' ? 'Local' : 'Cloud');
     // Ensure developer role for uzair account
     await pool.query("UPDATE users SET role = 'Developer' WHERE LOWER(email) = 'uzairshafqat106@gmail.com' OR LOWER(username) = 'uzair'");
-
-    console.log('✅ Database schema verified: all columns and constraints up to date.');
+    console.log('✅ Database schema verified: all columns, UUID keys, and constraints up to date.');
   } catch (err) {
     console.warn('⚠️ Database schema verification warning:', err.message);
   }
@@ -113,6 +74,35 @@ app.use('/api/khata', require('./routes/khata'));
 app.use('/api/production-cost', require('./routes/productionCost'));
 app.use('/api/saved-orders', require('./routes/savedOrders'));
 app.use('/api/desktop', require('./routes/desktop'));
+
+// Dedicated local images route for Desktop-Only Local Mode
+app.use('/api/local-images', (req, res, next) => {
+  const syncService = require('./services/syncService');
+  return express.static(syncService.getLocalImagesDir())(req, res, next);
+});
+
+// Live SSE stream for remote sync updates (Desktop UI auto-refresh)
+app.get('/api/sync/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const syncService = require('./services/syncService');
+  const onPulled = (payload) => {
+    res.write(`event: sync-pulled\ndata: ${JSON.stringify(payload)}\n\n`);
+  };
+  syncService.on('sync-pulled', onPulled);
+
+  const heartbeat = setInterval(() => {
+    res.write(': ping\n\n');
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    syncService.off('sync-pulled', onPulled);
+  });
+});
 
 // Offline product image cache endpoint (serves local cached Cloudinary image or SVG fallback)
 app.get('/api/product-image', async (req, res) => {

@@ -45,8 +45,11 @@ api.interceptors.response.use(response => response, error => {
 
 export function resolveProductImage(url) {
   if (!url) return ''
+  const base = (typeof window !== 'undefined' && window.electronAPI?.backendUrl) || 'http://127.0.0.1:5000'
+  if (isElectronFile && (url.startsWith('/api/local-images/') || url.startsWith('/uploads/'))) {
+    return `${base}${url}`
+  }
   if (isElectronFile && /^https?:\/\//i.test(url)) {
-    const base = (typeof window !== 'undefined' && window.electronAPI?.backendUrl) || 'http://127.0.0.1:5000'
     return `${base}/api/product-image?url=${encodeURIComponent(url)}`
   }
   return url

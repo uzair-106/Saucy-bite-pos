@@ -3,6 +3,17 @@ const router = express.Router();
 const pool = require('../db');
 const { authenticateToken } = require('../middleware/auth');
 
+router.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 400) {
+        try { require('../services/syncService').notifyDataMutation('categories'); } catch (_) {}
+      }
+    });
+  }
+  next();
+});
+
 // GET all categories
 router.get('/', authenticateToken, async (req, res) => {
   try {
@@ -32,7 +43,7 @@ router.put('/:id', authenticateToken, async (req, res) => {
   const { name } = req.body;
   try {
     const result = await pool.query(
-      'UPDATE categories SET name=$1 WHERE id=$2 RETURNING *',
+      'UPDATE categories SET name=$1, updated_at=NOW() WHERE id=$2 RETURNING *',
       [name, req.params.id]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Category not found' });

@@ -195,10 +195,13 @@ export default function DeveloperDesktopPanel() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
           <div>
             <div style={{ fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <RefreshCw size={16} /> Cloud Sync &amp; Offline Schedule
+              <RefreshCw size={16} /> Operating Mode &amp; Cloud Sync
             </div>
             <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
-              Status: <strong>{sync.paused ? 'Paused / Unsynced' : (sync.lastStatus || 'idle')}</strong>
+              Mode: <strong style={{ color: sync.onlineSync !== false && !sync.paused ? '#16a34a' : '#d97706' }}>
+                {sync.onlineSync !== false && !sync.paused ? 'Online Sync Mode (Desktop + Web Synced)' : 'Desktop-Only Local Mode (Offline / Local DB Only)'}
+              </strong>
+              {' • '}Status: <strong>{sync.paused ? 'Paused / Local Only' : (sync.lastStatus || 'idle')}</strong>
               {sync.lastSyncAt ? ` • Last Sync: ${new Date(sync.lastSyncAt).toLocaleString()}` : ''}
               {sync.pendingQueue > 0 ? ` • Retry Queue: ${sync.pendingQueue}` : ''}
             </p>
@@ -206,19 +209,24 @@ export default function DeveloperDesktopPanel() {
           </div>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-sm btn-primary" disabled={busy === 'sync-now'} onClick={handleSyncNow}>
-              <RefreshCw size={14} /> {busy === 'sync-now' ? 'Syncing...' : 'Sync Now'}
-            </button>
-            <button type="button" className="btn btn-sm btn-secondary" disabled={busy === 'pull-cloud'} onClick={handlePullFromCloud}>
-              <RefreshCw size={14} /> {busy === 'pull-cloud' ? 'Pulling...' : 'Pull Neon → Local'}
-            </button>
             <button
               type="button"
-              className="btn btn-sm btn-secondary"
+              className={`btn btn-sm ${sync.onlineSync !== false && !sync.paused ? 'btn-success' : 'btn-secondary'}`}
               disabled={busy === 'sync-cfg'}
-              onClick={() => handleSyncConfig({ paused: !sync.paused })}
+              onClick={() => {
+                const nextOnline = !(sync.onlineSync !== false && !sync.paused);
+                handleSyncConfig({ onlineSync: nextOnline, paused: !nextOnline });
+              }}
             >
-              {sync.paused ? <><Play size={14} /> Resume Sync</> : <><Pause size={14} /> Pause / Unsync</>}
+              {sync.onlineSync !== false && !sync.paused
+                ? <><Pause size={14} /> Online Sync: ON (Switch to Local)</>
+                : <><Play size={14} /> Online Sync: OFF (Switch to Online)</>}
+            </button>
+            <button type="button" className="btn btn-sm btn-primary" disabled={busy === 'sync-now' || sync.paused} onClick={handleSyncNow}>
+              <RefreshCw size={14} /> {busy === 'sync-now' ? 'Syncing...' : 'Sync Now'}
+            </button>
+            <button type="button" className="btn btn-sm btn-secondary" disabled={busy === 'pull-cloud' || sync.paused} onClick={handlePullFromCloud}>
+              <RefreshCw size={14} /> {busy === 'pull-cloud' ? 'Pulling...' : 'Pull Neon → Local'}
             </button>
           </div>
         </div>

@@ -30,6 +30,16 @@ const checkStockManagerMinusPerm = async (req, res, next) => {
 
 router.use(authenticateToken);
 router.use(allowAdminOrStockManager);
+router.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 400) {
+        try { require('../services/syncService').notifyDataMutation('stock'); } catch (_) {}
+      }
+    });
+  }
+  next();
+});
 
 // GET stock alerts (low stock)
 router.get('/alerts', authenticateToken, async (req, res) => {

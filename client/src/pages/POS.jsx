@@ -494,7 +494,7 @@ export default function POS() {
         tableNumber: tbl.name
       }));
       setShowTableSelection(false);
-      toast.success(`Reopened ${tbl.name} (Order #${activeOrder.slip_number || activeOrder.id})`);
+      toast.success(`Reopened ${tbl.name} (Order #${activeOrder.order_number || activeOrder.slip_number || activeOrder.id})`);
     } else {
       // Select available table
       setCustomerInfo(prev => ({
@@ -596,7 +596,7 @@ export default function POS() {
       
       // Print thermal slip if requested
       if (isOnline && shouldPrint) {
-        printThermalSlip(completePaymentMethod, orderToComplete.id, orderToComplete.slip_number, completeReceivedAmount, orderToComplete)
+        printThermalSlip(completePaymentMethod, orderToComplete.id, orderToComplete.order_number || orderToComplete.slip_number, completeReceivedAmount, orderToComplete)
       }
 
       setOrderToComplete(null)
@@ -619,7 +619,22 @@ export default function POS() {
   useEffect(() => {
     loadHeldOrders()
     const interval = setInterval(loadHeldOrders, 30000)
-    return () => clearInterval(interval)
+
+    let es = null
+    if (typeof window !== 'undefined' && window.electronAPI?.isElectron) {
+      const base = window.electronAPI.backendUrl || 'http://127.0.0.1:5000'
+      try {
+        es = new EventSource(`${base}/api/sync/events`)
+        es.addEventListener('sync-pulled', () => {
+          loadHeldOrders()
+        })
+      } catch (_) {}
+    }
+
+    return () => {
+      clearInterval(interval)
+      if (es) es.close()
+    }
   }, [loadHeldOrders])
 
   // Auto-open sections based on holdOrders is removed to prevent forced re-opening
@@ -1090,7 +1105,7 @@ export default function POS() {
       }
 
       const orderId = res?.data?.order?.id || editingOrderId || 'N/A'
-      const slipNumber = res?.data?.order?.slip_number || '-'
+      const slipNumber = res?.data?.order?.order_number || res?.data?.order?.slip_number || '-'
       if (isOnline) {
         toast.success(method === 'Hold' ? 'Order placed into Live Orders!' : 'Order Paid & Settled!', { duration: 3000 })
         if (shouldPrint) {
@@ -1876,7 +1891,7 @@ export default function POS() {
                 {holdOrders.filter(o => o.order_type === 'Dine-in').map(order => (
                   <div key={order.id} className="punching-card">
                     <div className="punching-card-header">
-                      <strong>Order #{order.slip_number || order.id}</strong>
+                      <strong>Order #{order.order_number || order.slip_number || order.id}</strong>
                       <span style={{color: 'var(--red)', fontWeight: 'bold'}}>{CURRENCY}{parseFloat(order.grand_total).toFixed(2)}</span>
                     </div>
                     
@@ -1930,7 +1945,7 @@ export default function POS() {
                   {holdOrders.filter(o => o.order_type === 'Takeaway').map(order => (
                     <div key={order.id} className="punching-card">
                       <div className="punching-card-header">
-                        <strong>Order #{order.slip_number || order.id}</strong>
+                        <strong>Order #{order.order_number || order.slip_number || order.id}</strong>
                         <span style={{color: 'var(--red)', fontWeight: 'bold'}}>{CURRENCY}{parseFloat(order.grand_total).toFixed(2)}</span>
                       </div>
                       
@@ -1985,7 +2000,7 @@ export default function POS() {
                 {holdOrders.filter(o => o.order_type === 'Delivery').map(order => (
                   <div key={order.id} className="punching-card">
                     <div className="punching-card-header">
-                      <strong>Order #{order.slip_number || order.id}</strong>
+                      <strong>Order #{order.order_number || order.slip_number || order.id}</strong>
                       <span style={{color: 'var(--red)', fontWeight: 'bold'}}>{CURRENCY}{parseFloat(order.grand_total).toFixed(2)}</span>
                     </div>
                     
@@ -3008,7 +3023,7 @@ export default function POS() {
           <div className="modal-overlay" onClick={e => { if (e.target.classList.contains('modal-overlay')) { setOrderToComplete(null); setCompleteReceivedAmount(''); } }}>
             <div className="modal" style={{ maxWidth: 420, padding: 20 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                <h3 style={{ margin: 0, fontSize: 18 }}>Complete Order #{orderToComplete.slip_number || orderToComplete.id}</h3>
+                <h3 style={{ margin: 0, fontSize: 18 }}>Complete Order #{orderToComplete.order_number || orderToComplete.slip_number || orderToComplete.id}</h3>
                 <button onClick={() => { setOrderToComplete(null); setCompleteReceivedAmount(''); }} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#666' }}><X size={20} /></button>
               </div>
 
@@ -3261,7 +3276,7 @@ export default function POS() {
                           <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>{tbl.name}</span>
                           <span style={{ fontSize: 11, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>({tbl.capacity || 4} Seats)</span>
                           <span className={`manage-status-badge ${isOccupied ? 'booked' : 'available'}`}>
-                            {isOccupied ? `Booked (#${activeOrder.slip_number || activeOrder.id})` : 'Available'}
+                            {isOccupied ? `Booked (#${activeOrder.order_number || activeOrder.slip_number || activeOrder.id})` : 'Available'}
                           </span>
                         </div>
                       )}

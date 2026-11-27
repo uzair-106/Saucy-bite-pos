@@ -69,12 +69,13 @@ router.post('/db-config', async (req, res) => {
   res.json({ success: true, db: updated });
 });
 
-// POST update sync schedule / pause toggle
+// POST update sync schedule / onlineSync / pause toggle
 router.post('/sync-config', async (req, res) => {
   await syncService.init();
-  const { schedule, paused } = req.body;
+  const { schedule, paused, onlineSync } = req.body;
   const updated = await syncService.updateConfig({
     ...(schedule !== undefined ? { schedule } : {}),
+    ...(onlineSync !== undefined ? { onlineSync: Boolean(onlineSync) } : {}),
     ...(paused !== undefined ? { paused: Boolean(paused) } : {})
   });
   res.json({ success: true, config: updated });

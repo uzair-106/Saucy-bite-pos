@@ -291,7 +291,7 @@ export default function OrderDetailModal({ order, onClose, onEdit }) {
     ${printSlipSettings?.show_address_top && printSlipSettings?.restaurant_address ? `<p class="sub">${printSlipSettings.restaurant_address}</p>` : ''}
     ${showSlipNum ? `
     <div class="order-title">
-      Order #${order.slip_number || order.id}
+      Order #${order.order_number || order.slip_number || order.id}
     </div>
     ` : ''}
     ${order.order_type === 'Dine-in' && order.table_number ? `<div class="table-title">Table: ${order.table_number}</div>` : ''}
@@ -399,7 +399,7 @@ export default function OrderDetailModal({ order, onClose, onEdit }) {
       if (printSlipSettings?.show_opening_time && printSlipSettings?.opening_time) rawLines.push(center('Open: ' + printSlipSettings.opening_time))
       if (printSlipSettings?.show_address_top && printSlipSettings?.restaurant_address) rawLines.push(center(printSlipSettings.restaurant_address))
       rawLines.push('-'.repeat(32))
-      rawLines.push(row('Order #' + (order.slip_number || order.id), order.order_type || ''))
+      rawLines.push(row('Order #' + (order.order_number || order.slip_number || order.id), order.order_type || ''))
       if (order.table_number) rawLines.push('Table: ' + order.table_number)
       rawLines.push(now.toLocaleDateString() + ' ' + now.toLocaleTimeString())
       if (order.customer_name) rawLines.push('Customer: ' + order.customer_name)
@@ -464,7 +464,7 @@ export default function OrderDetailModal({ order, onClose, onEdit }) {
               )}
               {showSlipNum && (
                 <div style={{ margin: '4px 0', fontSize: 18, fontWeight: 900 }}>
-                  Order #{fullOrder.slip_number || fullOrder.id}
+                  Order #{fullOrder.order_number || fullOrder.slip_number || fullOrder.id}
                 </div>
               )}
               {fullOrder.order_type === 'Dine-in' && fullOrder.table_number && (

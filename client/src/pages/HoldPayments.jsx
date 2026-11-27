@@ -79,6 +79,17 @@ export default function HoldPayments() {
     loadHeldOrders()
     const interval = setInterval(loadHeldOrders, 20000) // Auto-refresh every 20s
 
+    let es = null
+    if (typeof window !== 'undefined' && window.electronAPI?.isElectron) {
+      const base = window.electronAPI.backendUrl || 'http://127.0.0.1:5000'
+      try {
+        es = new EventSource(`${base}/api/sync/events`)
+        es.addEventListener('sync-pulled', () => {
+          loadHeldOrders()
+        })
+      } catch (_) {}
+    }
+
     const handleClickOutside = (event) => {
       if (menuRef.current && !menuRef.current.contains(event.target)) {
         setActiveMenu(null)
@@ -88,6 +99,7 @@ export default function HoldPayments() {
     return () => {
       document.removeEventListener('mousedown', handleClickOutside)
       clearInterval(interval)
+      if (es) es.close()
     }
   }, [])
 
