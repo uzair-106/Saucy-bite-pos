@@ -379,6 +379,14 @@ export default function POS() {
       return true;
     }
   });
+  const [showMenuImages, setShowMenuImages] = useState(() => {
+    try {
+      const saved = localStorage.getItem('show_menu_images');
+      return saved ? JSON.parse(saved).enabled !== false : true;
+    } catch {
+      return true;
+    }
+  });
 
   const [showTableSelection, setShowTableSelection] = useState(() => {
     try {
@@ -512,9 +520,10 @@ export default function POS() {
 
   const fetchTableData = useCallback(async () => {
     try {
-      const [tRes, sRes] = await Promise.all([
+      const [tRes, sRes, imgRes] = await Promise.all([
         axios.get('/api/settings/restaurant_tables').catch(() => null),
-        axios.get('/api/settings/table_selection_settings').catch(() => null)
+        axios.get('/api/settings/table_selection_settings').catch(() => null),
+        axios.get('/api/settings/show_menu_images').catch(() => null)
       ]);
       if (tRes?.data?.value && Array.isArray(tRes.data.value) && tRes.data.value.length > 0) {
         setTables(tRes.data.value);
@@ -523,6 +532,10 @@ export default function POS() {
       if (sRes?.data?.value && typeof sRes.data.value.enabled === 'boolean') {
         setTableSelectionEnabled(sRes.data.value.enabled);
         localStorage.setItem('table_selection_settings', JSON.stringify(sRes.data.value));
+      }
+      if (imgRes?.data?.value && typeof imgRes.data.value.enabled === 'boolean') {
+        setShowMenuImages(imgRes.data.value.enabled);
+        localStorage.setItem('show_menu_images', JSON.stringify(imgRes.data.value));
       }
     } catch (err) {
       console.warn('Could not fetch table settings from server, using cached', err);
@@ -1786,7 +1799,7 @@ export default function POS() {
             <>
 
               {/* Product grid */}
-              <div className="product-grid">
+              <div className={`product-grid ${!showMenuImages ? 'product-grid--no-images' : ''}`}>
                 {!loading && filteredItems.filter(i => i.status === 'Active').length === 0 && (
                   <div style={{ gridColumn: '1 / -1', padding: '60px 20px', textAlign: 'center', color: 'var(--text-muted)' }}>
                     <Search size={48} style={{ marginBottom: 16, opacity: 0.2 }} />
@@ -1827,26 +1840,36 @@ export default function POS() {
                       }
                     };
 
+                    const hasImage = showMenuImages && Boolean(item.image_url);
                     return (
-                      <div key={item.id} className="product-card" title={item.name} onClick={handleItemCardClick}>
-                        {item.image_url && (
+                      <div
+                        key={item.id}
+                        className={`product-card ${hasImage ? 'product-card--with-img' : 'product-card--no-img'}`}
+                        title={item.name}
+                        onClick={handleItemCardClick}
+                      >
+                        {hasImage && (
                           <img
                             src={resolveProductImage(item.image_url)}
                             alt={item.name}
-                            onError={e => { e.target.style.display = 'none' }}
+                            onError={e => {
+                              e.currentTarget.closest('.product-card')?.classList.remove('product-card--with-img');
+                              e.currentTarget.closest('.product-card')?.classList.add('product-card--no-img');
+                              e.currentTarget.remove();
+                            }}
                           />
                         )}
                         <div className="product-card-info">
                           <h4>{item.name}</h4>
                           {sizeOptionsParsed.length > 0 && (
-                            <div style={{ display: 'flex', gap: 4, marginBottom: 8, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', gap: 3, marginBottom: 4, flexWrap: 'wrap' }}>
                               {sizeOptionsParsed.map(sz => (
                                 <span
                                   key={sz.name}
                                   style={{
-                                    fontSize: 10,
+                                    fontSize: 9.5,
                                     background: 'var(--surface-2)',
-                                    padding: '2px 6px',
+                                    padding: '1px 5px',
                                     borderRadius: 4,
                                     color: 'var(--text-secondary)',
                                     fontWeight: 600,
@@ -1860,7 +1883,7 @@ export default function POS() {
                           <div className="product-card-bottom">
                             <span className="product-price">
                               {item.size_options && item.size_options.length > 0 && (
-                                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>From </span>
+                                <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>From </span>
                               )}
                               {CURRENCY}{displayPrice.toFixed(2)}
                             </span>
@@ -2301,12 +2324,8 @@ export default function POS() {
               </div>
 
               <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 24 }}>
-                {sizeModalItem.image_url ? (
+                {showMenuImages && sizeModalItem.image_url && (
                   <img src={resolveProductImage(sizeModalItem.image_url)} alt={sizeModalItem.name} style={{ width: 64, height: 64, borderRadius: 10, objectFit: 'cover' }} onError={e => { e.target.style.display = 'none' }} />
-                ) : (
-                  <div style={{ width: 64, height: 64, borderRadius: 10, background: 'var(--surface-2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: 11, fontWeight: 600 }}>
-                    No Img
-                  </div>
                 )}
                 <div>
                   <h4 style={{ fontSize: 16, margin: 0, color: 'var(--text-primary)' }}>{sizeModalItem.name}</h4>

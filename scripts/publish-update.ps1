@@ -84,6 +84,16 @@ if (-not $Mode) {
   $selectedMode = $Mode
 }
 
+# Auto-load local PFX signing certificate via env vars if available
+$defaultPfx = Join-Path $RootDir "certs\ZivoxtechPOS.pfx"
+if (-not $env:CSC_LINK -and (Test-Path $defaultPfx)) {
+  $env:CSC_LINK = $defaultPfx
+  if (-not $env:CSC_KEY_PASSWORD) {
+    $env:CSC_KEY_PASSWORD = "Zivoxtech@2026"
+  }
+  Write-Host "[✓] Using code-signing certificate: $env:CSC_LINK" -ForegroundColor Cyan
+}
+
 # Step 1: Always build React client first
 Write-Host ""
 Write-Host "[1/3] Building React client for v$targetVer..." -ForegroundColor Yellow

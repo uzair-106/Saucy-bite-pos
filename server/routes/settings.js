@@ -79,6 +79,9 @@ router.get('/:key', async (req, res) => {
       if (key === 'stock_manager_permissions') {
         return res.json({ success: true, value: { allow_minus: false } });
       }
+      if (key === 'show_menu_images') {
+        return res.json({ success: true, value: { enabled: true } });
+      }
       return res.json({ success: true, value: null });
     }
     

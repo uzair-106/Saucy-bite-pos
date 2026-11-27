@@ -1,6 +1,6 @@
 {
   "name": "pizza-shop-root",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "main": "electron/main.js",
   "scripts": {
@@ -51,10 +51,7 @@
       }
     ],
     "win": {
-      "signAndEditExecutable": true,
-      "publisherName": [
-        "Zivoxtech POS"
-      ],
+      "signAndEditExecutable": false,
       "target": [
         {
           "target": "nsis",

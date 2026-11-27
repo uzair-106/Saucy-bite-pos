@@ -1400,13 +1400,19 @@ tbody tr:hover td {
 
 .product-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
   grid-auto-rows: max-content;
-  gap: 12px;
-  padding: 16px;
+  align-items: start;
+  gap: 9px;
+  padding: 12px;
   overflow-y: auto;
   flex: 1;
   min-height: 0;
+}
+
+.product-grid--no-images {
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 8px;
 }
 
 /* Custom Scrollbar for Project */
@@ -1447,9 +1453,10 @@ tbody tr:hover td {
 
 .product-card img {
   width: 100%;
-  height: 90px;
+  height: 74px;
   object-fit: cover;
   border-bottom: 1px solid var(--surface-2);
+  display: block;
 }
 
 .product-card-info {
@@ -1457,14 +1464,20 @@ tbody tr:hover td {
   flex: 1;
   display: flex;
   flex-direction: column;
+  gap: 3px;
+}
+
+.product-card--no-img .product-card-info {
+  padding: 7px 9px;
+  gap: 4px;
 }
 
 .product-card-info h4 {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--text-primary);
-  margin-bottom: 2px;
-  line-height: 1.2;
+  margin-bottom: 1px;
+  line-height: 1.25;
 }
 
 .product-card-bottom {
@@ -1472,27 +1485,29 @@ tbody tr:hover td {
   align-items: center;
   justify-content: space-between;
   margin-top: auto;
+  padding-top: 2px;
 }
 
 .product-price {
-  font-size: 14px;
+  font-size: 12.5px;
   font-weight: 700;
   color: var(--secondary);
 }
 
 .add-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
   border: none;
   background: var(--primary);
   color: white;
-  font-size: 16px;
+  font-size: 14px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   transition: all var(--transition);
+  flex-shrink: 0;
 }
 
 .add-btn:hover {
@@ -2051,8 +2066,12 @@ tbody tr:hover td {
   }
 
   .product-grid {
-    grid-template-columns: repeat(5, 1fr);
-    gap: 18px;
+    grid-template-columns: repeat(auto-fill, minmax(134px, 1fr));
+    gap: 10px;
+  }
+
+  .product-grid--no-images {
+    grid-template-columns: repeat(auto-fill, minmax(122px, 1fr));
   }
 
   .stat-cards {
@@ -2060,7 +2079,7 @@ tbody tr:hover td {
   }
 
   .product-card img {
-    height: 100px;
+    height: 80px;
   }
 }
 
@@ -2071,7 +2090,8 @@ tbody tr:hover td {
   }
 
   .product-grid {
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 8px;
   }
 
   .page-content {
@@ -2234,33 +2254,33 @@ tbody tr:hover td {
     padding: 16px;
   }
 
-  /* Grid splits into exactly 2 columns to maximize tiny real estate */
+  /* Responsive compact grid on medium/tablet screens */
   .product-grid {
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-    padding: 10px;
-  }
-
-  .product-card img {
-    height: 90px;
-  }
-
-  .product-card-info {
+    grid-template-columns: repeat(auto-fill, minmax(105px, 1fr));
+    gap: 8px;
     padding: 8px;
   }
 
+  .product-card img {
+    height: 68px;
+  }
+
+  .product-card-info {
+    padding: 6px;
+  }
+
   .product-card-info h4 {
-    font-size: 12px;
+    font-size: 11px;
   }
 
   .product-price {
-    font-size: 12px;
+    font-size: 11.5px;
   }
 
   .add-btn {
-    width: 24px;
-    height: 24px;
-    font-size: 14px;
+    width: 21px;
+    height: 21px;
+    font-size: 13px;
   }
 
   .cart-header {
@@ -2938,8 +2958,8 @@ tbody tr:hover td {
   }
 
   .product-grid {
-    grid-template-columns: repeat(3, 1fr) !important;
-    gap: 8px !important;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)) !important;
+    gap: 6px !important;
     padding: 6px !important;
     height: auto !important;
     max-height: 45vh !important;
@@ -2949,7 +2969,7 @@ tbody tr:hover td {
   }
   
   .product-card img {
-    height: 70px !important;
+    height: 58px !important;
   }
   
   .product-card-info {

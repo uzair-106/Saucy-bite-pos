@@ -76,3 +76,6 @@ desktop.ini
 .settings/
 *.sublime-project
 *.sublime-workspace
+
+certs/
+*.pfx

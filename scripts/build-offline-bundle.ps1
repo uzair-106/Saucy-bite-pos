@@ -289,6 +289,10 @@ timeout /t 3 /nobreak >nul
 '@
 Set-Content -Path (Join-Path $BundleDir "install.bat") -Value $InstallBat -Encoding ASCII
 Set-Content -Path (Join-Path $BundleDir "install-pos.bat") -Value $InstallBat -Encoding ASCII
+$StandaloneCertBat = Join-Path $RootDir "install-certificate.bat"
+if (Test-Path $StandaloneCertBat) {
+  Copy-Item -Path $StandaloneCertBat -Destination (Join-Path $BundleDir "install-certificate.bat") -Force
+}
 
 # 7. Create README.txt
 $ReadmeTxt = @'

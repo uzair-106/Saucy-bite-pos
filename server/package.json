@@ -1,6 +1,6 @@
 {
   "name": "pizza-shop-server",
-  "version": "1.0.0",
+  "version": "1.0.4",
   "description": "Pizza Shop PERN Stack Backend",
   "main": "server.js",
   "scripts": {

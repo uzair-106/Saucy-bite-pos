@@ -322,6 +322,42 @@ export default function Settings() {
     }
   };
 
+  // Menu Item Images Visibility Setting (POS & PVS)
+  const [showMenuImages, setShowMenuImages] = useState(() => {
+    try {
+      const saved = localStorage.getItem('show_menu_images');
+      return saved ? JSON.parse(saved).enabled !== false : true;
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    axios.get(`${API}/api/settings/show_menu_images`)
+      .then(res => {
+        if (res.data?.value && typeof res.data.value.enabled === 'boolean') {
+          setShowMenuImages(res.data.value.enabled);
+          localStorage.setItem('show_menu_images', JSON.stringify(res.data.value));
+        }
+      })
+      .catch(console.error);
+  }, []);
+
+  const handleToggleMenuImages = async () => {
+    const newEnabled = !showMenuImages;
+    setShowMenuImages(newEnabled);
+    localStorage.setItem('show_menu_images', JSON.stringify({ enabled: newEnabled }));
+    try {
+      await axios.post(`${API}/api/settings/show_menu_images`, { enabled: newEnabled }, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      });
+      toast.success(newEnabled ? 'Menu item images enabled in POS & PVS' : 'Menu item images hidden in POS & PVS');
+    } catch (err) {
+      console.error('Error saving menu image setting:', err);
+      toast.error('Failed to save menu image setting');
+    }
+  };
+
   // Sidebar Hover Behavior Setting
   const [operatorItemPerms, setOperatorItemPerms] = useState({ allow_edit: false, allow_delete: false })
   const [stockManagerPerms, setStockManagerPerms] = useState({ allow_minus: false })
@@ -827,6 +863,60 @@ export default function Settings() {
                           position: 'absolute',
                           top: 3,
                           left: sidebarHoverBehavior ? 23 : 3,
+                          transition: 'left 0.2s ease',
+                          boxShadow: '0 1px 3px rgba(0,0,0,0.3)'
+                        }} />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 1b. Menu Item Images Toggle (POS & PVS) */}
+                <div style={{
+                  background: 'var(--surface-2, #f8f9fa)',
+                  padding: 16,
+                  borderRadius: 10,
+                  border: '1px solid var(--border-color, #e0e0e0)'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: 200, flex: 1 }}>
+                      <div style={{ fontSize: 15, fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: 8 }}>
+                        Menu Item Images (POS &amp; PVS)
+                      </div>
+                      <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
+                        {showMenuImages
+                          ? 'ON: Show product photos on menu item cards in POS and PVS.'
+                          : 'OFF: Hide menu item images and remove empty image space for a compact grid.'}
+                      </p>
+                    </div>
+
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={handleToggleMenuImages}
+                      onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && handleToggleMenuImages()}
+                      style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}
+                    >
+                      <span style={{ fontSize: 12, fontWeight: 'bold', color: showMenuImages ? 'var(--green, #10b981)' : '#888' }}>
+                        {showMenuImages ? 'ON' : 'OFF'}
+                      </span>
+                      <div style={{
+                        width: 44,
+                        height: 24,
+                        borderRadius: 12,
+                        backgroundColor: showMenuImages ? 'var(--primary, #9A2127)' : '#ccc',
+                        position: 'relative',
+                        transition: 'background-color 0.2s ease',
+                        flexShrink: 0
+                      }}>
+                        <div style={{
+                          width: 18,
+                          height: 18,
+                          borderRadius: '50%',
+                          backgroundColor: '#fff',
+                          position: 'absolute',
+                          top: 3,
+                          left: showMenuImages ? 23 : 3,
                           transition: 'left 0.2s ease',
                           boxShadow: '0 1px 3px rgba(0,0,0,0.3)'
                         }} />
