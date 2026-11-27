@@ -1,6 +1,6 @@
 {
   "name": "pizza-shop-root",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "main": "electron/main.js",
   "scripts": {
@@ -29,8 +29,8 @@
     "electron-builder": "^25.1.8"
   },
   "build": {
-    "appId": "com.aziboptic.saucybite.pos",
-    "productName": "Saucy Bite POS",
+    "appId": "com.zivoxtech.pos",
+    "productName": "Zivoxtech POS",
     "directories": {
       "output": "dist-electron"
     },
@@ -60,7 +60,7 @@
           ]
         }
       ],
-      "artifactName": "SaucyBitePOS-Setup-${version}.${ext}"
+      "artifactName": "ZivoxtechPOS-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,

@@ -28,7 +28,8 @@ if (-not $SkipBuild) {
 }
 
 $UnpackedDir = Join-Path $RootDir "dist-electron\win-unpacked"
-if (-not (Test-Path (Join-Path $UnpackedDir "Saucy Bite POS.exe"))) {
+$ExeName = if (Test-Path (Join-Path $UnpackedDir "Zivoxtech POS.exe")) { "Zivoxtech POS.exe" } else { "Saucy Bite POS.exe" }
+if (-not (Test-Path (Join-Path $UnpackedDir $ExeName))) {
   throw "Unpacked app not found at $UnpackedDir. Run without -SkipBuild first."
 }
 

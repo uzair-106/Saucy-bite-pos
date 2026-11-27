@@ -13,7 +13,7 @@ $pkg = Get-Content $PkgJsonPath -Raw | ConvertFrom-Json
 $currentVer = $pkg.version
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "   SAUCY BITE POS - AUTO-UPDATER & RELEASE BUILDER        " -ForegroundColor Yellow
+Write-Host "   ZIVOXTECH POS - AUTO-UPDATER & RELEASE BUILDER         " -ForegroundColor Yellow
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "Current Installed Version: v$currentVer" -ForegroundColor White
 

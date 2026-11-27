@@ -96,7 +96,7 @@ function createMainWindow() {
     height: 820,
     minWidth: 1024,
     minHeight: 700,
-    title: 'Saucy Bite POS & ERP',
+    title: 'Zivoxtech POS & ERP',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
