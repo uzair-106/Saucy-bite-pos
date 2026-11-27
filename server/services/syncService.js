@@ -224,10 +224,11 @@ class SyncService extends EventEmitter {
     if (!localExists.rows[0]?.oid || !cloudExists.rows[0]?.oid) return 0;
 
     const cloudColsRes = await cloudPool.query(
-      `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+      `SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
       [tbl]
     );
     const cloudColSet = new Set(cloudColsRes.rows.map(r => r.column_name));
+    const cloudJsonCols = new Set(cloudColsRes.rows.filter(r => r.data_type === 'json' || r.data_type === 'jsonb').map(r => r.column_name));
 
     const unsynced = await pool.query(
       `SELECT * FROM ${tbl}
@@ -246,7 +247,7 @@ class SyncService extends EventEmitter {
         .filter(c => c !== 'id')
         .map(c => `${c} = EXCLUDED.${c}`)
         .join(', ');
-      const values = cols.map(c => row[c]);
+      const values = cols.map(c => (cloudJsonCols.has(c) && row[c] !== null && row[c] !== undefined ? JSON.stringify(row[c]) : row[c]));
       try {
         await cloudPool.query(
           `INSERT INTO ${tbl} (${cols.join(', ')})
@@ -279,10 +280,11 @@ class SyncService extends EventEmitter {
 
     for (const { name: tbl, serial } of INCREMENTAL_PULL_TABLES) {
       const [localColsRes, cloudColsRes] = await Promise.all([
-        pool.query(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`, [tbl]),
+        pool.query(`SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`, [tbl]),
         cloudPool.query(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`, [tbl])
       ]);
       const localSet = new Set(localColsRes.rows.map(r => r.column_name));
+      const localJsonCols = new Set(localColsRes.rows.filter(r => r.data_type === 'json' || r.data_type === 'jsonb').map(r => r.column_name));
       const cloudCols = cloudColsRes.rows.map(r => r.column_name);
       const sharedCols = cloudCols.filter(c => localSet.has(c) && c !== 'synced_at');
       if (!sharedCols.includes('id')) continue;
@@ -310,7 +312,7 @@ class SyncService extends EventEmitter {
             `INSERT INTO ${tbl} (${sharedCols.join(', ')}${hasLocalSynced ? ', synced_at' : ''})
              VALUES (${placeholders}${hasLocalSynced ? ', NOW()' : ''})
              ON CONFLICT (id) DO UPDATE SET ${updates || 'id = EXCLUDED.id'}${hasLocalSynced ? ', synced_at = NOW()' : ''}${whereGuard}`,
-            sharedCols.map(c => row[c])
+            sharedCols.map(c => (localJsonCols.has(c) && row[c] !== null && row[c] !== undefined ? JSON.stringify(row[c]) : row[c]))
           );
           if (res.rowCount > 0) {
             pulled++;
@@ -533,13 +535,14 @@ class SyncService extends EventEmitter {
           [tableName]
         ),
         pool.query(
-          `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+          `SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
           [tableName]
         )
       ]);
 
       const cloudCols = cloudColsRes.rows.map(r => r.column_name);
       const localCols = new Set(localColsRes.rows.map(r => r.column_name));
+      const localJsonCols = new Set(localColsRes.rows.filter(r => r.data_type === 'json' || r.data_type === 'jsonb').map(r => r.column_name));
       const sharedCols = cloudCols.filter(c => localCols.has(c) && c !== 'synced_at');
       if (!sharedCols.length || !sharedCols.includes(conflictKey)) continue;
 
@@ -556,7 +559,7 @@ class SyncService extends EventEmitter {
           .filter(c => c !== conflictKey)
           .map(c => `${c} = EXCLUDED.${c}`)
           .join(', ');
-        const values = sharedCols.map(c => row[c]);
+        const values = sharedCols.map(c => (localJsonCols.has(c) && row[c] !== null && row[c] !== undefined ? JSON.stringify(row[c]) : row[c]));
         const setSynced = hasSyncedAt ? ', synced_at = NOW()' : '';
 
         await pool.query(
