@@ -156,9 +156,6 @@ function setupPrinterIPC() {
 
 function formatUpdaterError(err) {
   const msg = String(err?.message || err || 'Unknown updater error');
-  if (/404|Cannot find latest\.yml|No published versions/i.test(msg)) {
-    return 'No GitHub Release found yet. Publish a release with latest.yml on GitHub to enable updates.';
-  }
   if (/ERR_INTERNET_DISCONNECTED|ENOTFOUND|ETIMEDOUT|ECONNREFUSED|net::ERR_|offline/i.test(msg)) {
     return 'Cannot reach GitHub Releases. Please check your internet connection.';
   }
@@ -196,10 +193,16 @@ function setupUpdater() {
 
   autoUpdater.on('checking-for-update', () => sendStatus({ state: 'checking' }));
   autoUpdater.on('update-available', (info) => sendStatus({ state: 'available', version: info.version, releaseNotes: info.releaseNotes }));
-  autoUpdater.on('update-not-available', (info) => sendStatus({ state: 'up-to-date', version: info.version }));
+  autoUpdater.on('update-not-available', (info) => sendStatus({ state: 'up-to-date', version: info.version || app.getVersion() }));
   autoUpdater.on('download-progress', (prog) => sendStatus({ state: 'downloading', percent: Math.round(prog.percent || 0) }));
   autoUpdater.on('update-downloaded', (info) => sendStatus({ state: 'downloaded', version: info.version }));
   autoUpdater.on('error', (err) => {
+    const isNoRelease = /404|Cannot find latest\.yml|No published versions/i.test(String(err?.message || err));
+    if (isNoRelease) {
+      // If GitHub has no newer release or latest.yml published yet, the current app is up to date!
+      sendStatus({ state: 'up-to-date', version: app.getVersion() });
+      return;
+    }
     const friendly = formatUpdaterError(err);
     console.warn('[Updater] Error:', friendly);
     sendStatus({ state: 'error', error: friendly });
@@ -210,6 +213,12 @@ function setupUpdater() {
       const res = await autoUpdater.checkForUpdates();
       return { success: true, updateInfo: res?.updateInfo || null };
     } catch (err) {
+      const isNoRelease = /404|Cannot find latest\.yml|No published versions/i.test(String(err?.message || err));
+      if (isNoRelease) {
+        const upToDate = { state: 'up-to-date', version: app.getVersion() };
+        sendStatus(upToDate);
+        return { success: true, updateInfo: upToDate };
+      }
       const friendly = formatUpdaterError(err);
       sendStatus({ state: 'error', error: friendly });
       return { success: false, error: friendly };

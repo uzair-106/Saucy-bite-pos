@@ -18,6 +18,7 @@
     "electron:build": "npm run build:client && electron-builder --win",
     "electron:build:dir": "npm run build:client && electron-builder --win --dir",
     "electron:publish": "npm run build:client && electron-builder --win --publish always",
+    "release:update": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-update.ps1",
     "bundle:zip": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-offline-bundle.ps1"
   },
   "dependencies": {

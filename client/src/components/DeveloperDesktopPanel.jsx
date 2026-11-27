@@ -38,13 +38,13 @@ export default function DeveloperDesktopPanel() {
     const unsub = window.electronAPI.onUpdateStatus((info) => {
       setUpdateInfo(info)
       if (info?.state === 'up-to-date') {
-        toast.success(`You are already on the latest version (${info.version ? 'v' + info.version : appVersion})!`)
+        toast.success(`You are on the latest version (${info.version ? 'v' + info.version : appVersion})!`, { id: 'updater-toast' })
       } else if (info?.state === 'available') {
-        toast.success(`Update v${info.version} is available!`)
+        toast.success(`New update v${info.version} is available!`, { id: 'updater-toast' })
       } else if (info?.state === 'downloaded') {
-        toast.success(`Update v${info.version} downloaded! Ready to install.`)
+        toast.success(`Update v${info.version} downloaded! Click "Install & Restart".`, { id: 'updater-toast' })
       } else if (info?.state === 'error' && info.error) {
-        toast.error(info.error)
+        toast.error(info.error, { id: 'updater-toast' })
       }
     })
     return () => { if (typeof unsub === 'function') unsub() }
@@ -147,21 +147,18 @@ export default function DeveloperDesktopPanel() {
   }
 
   const handleCheckUpdates = async () => {
-    if (!isElectron) return toast('GitHub auto-updater is active in the Windows Electron app only.')
+    if (!isElectron) return toast('GitHub auto-updater is active in the Windows Electron app only.', { id: 'updater-toast' })
     setBusy('update')
-    // Reset any prior error state so UI shows "checking..."
-    setUpdateInfo(prev => prev?.state === 'error' ? null : prev)
+    setUpdateInfo({ state: 'checking' })
+    toast.loading('Checking GitHub for updates...', { id: 'updater-toast' })
     try {
       const res = await window.electronAPI.checkForUpdates()
-      if (!res.success) {
-        toast.error(res.error || 'Update check failed')
-        setUpdateInfo({ state: 'error', error: res.error || 'Update check failed' })
-      } else {
-        // updateInfo will be populated via onUpdateStatus listener automatically
-        toast.success('Update check initiated — results will appear below.')
+      if (res && !res.success && res.error) {
+        toast.error(res.error, { id: 'updater-toast' })
+        setUpdateInfo({ state: 'error', error: res.error })
       }
     } catch (err) {
-      toast.error('Update check failed: ' + (err.message || 'Unknown error'))
+      toast.error('Update check failed: ' + (err.message || 'Unknown error'), { id: 'updater-toast' })
       setUpdateInfo({ state: 'error', error: err.message || 'Unknown error' })
     } finally {
       setBusy('')
