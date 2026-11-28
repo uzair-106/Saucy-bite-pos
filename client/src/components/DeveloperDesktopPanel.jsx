@@ -35,20 +35,27 @@ export default function DeveloperDesktopPanel() {
   useEffect(() => {
     loadAll()
     if (!isElectron) return
+    window.electronAPI.getUpdateStatus?.().then((initial) => {
+      if (initial && initial.state && initial.state !== 'idle') {
+        setUpdateInfo(initial)
+      }
+    }).catch(() => {})
     const unsub = window.electronAPI.onUpdateStatus((info) => {
       setUpdateInfo(info)
       if (info?.state === 'up-to-date') {
         toast.success(`You are on the latest version (${info.version ? 'v' + info.version : appVersion})!`, { id: 'updater-toast' })
       } else if (info?.state === 'available') {
-        toast.success(`New update v${info.version} is available!`, { id: 'updater-toast' })
+        toast.success(`Update Available: v${info.version}`, { id: 'updater-toast' })
       } else if (info?.state === 'downloaded') {
-        toast.success(`Update v${info.version} downloaded! Click "Install & Restart".`, { id: 'updater-toast' })
+        toast.success(`Update v${info.version} is ready to install!`, { id: 'updater-toast' })
+      } else if (info?.state === 'installed') {
+        toast.success(`Successfully updated to v${info.version}!`, { id: 'updater-toast' })
       } else if (info?.state === 'error' && info.error) {
         toast.error(info.error, { id: 'updater-toast' })
       }
     })
     return () => { if (typeof unsub === 'function') unsub() }
-  }, [appVersion])
+  }, [])
 
   const handleSyncConfig = async (patch) => {
     setBusy('sync-cfg')
@@ -353,6 +360,42 @@ export default function DeveloperDesktopPanel() {
           </div>
 
           <div>
+            <style>{`
+              @keyframes updaterBorderGlow {
+                0%, 100% {
+                  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.35), 0 0 12px rgba(2, 132, 199, 0.45);
+                  border-color: #38bdf8;
+                }
+                50% {
+                  box-shadow: 0 0 0 4px rgba(14, 165, 233, 0.65), 0 0 20px rgba(14, 165, 233, 0.75);
+                  border-color: #0284c7;
+                }
+              }
+              @keyframes updaterInstallGlow {
+                0%, 100% {
+                  box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.35), 0 0 12px rgba(22, 163, 74, 0.45);
+                  border-color: #4ade80;
+                }
+                50% {
+                  box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.65), 0 0 20px rgba(34, 197, 94, 0.75);
+                  border-color: #16a34a;
+                }
+              }
+              .btn-update-download-glow {
+                animation: updaterBorderGlow 1.6s ease-in-out infinite;
+                border: 2px solid #0284c7 !important;
+                background: linear-gradient(135deg, #0284c7, #0369a1) !important;
+                color: #ffffff !important;
+                font-weight: 700 !important;
+              }
+              .btn-update-install-glow {
+                animation: updaterInstallGlow 1.6s ease-in-out infinite;
+                border: 2px solid #16a34a !important;
+                background: linear-gradient(135deg, #16a34a, #15803d) !important;
+                color: #ffffff !important;
+                font-weight: 700 !important;
+              }
+            `}</style>
             <div style={{ fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
               <Download size={16} /> GitHub Auto-Updates ({appVersion})
             </div>
@@ -362,40 +405,122 @@ export default function DeveloperDesktopPanel() {
                 <strong style={{
                   color: updateInfo?.state === 'error' ? '#dc2626' :
                          updateInfo?.state === 'available' ? '#0284c7' :
-                         updateInfo?.state === 'downloaded' ? '#16a34a' :
+                         (updateInfo?.state === 'downloaded' || updateInfo?.state === 'installed') ? '#16a34a' :
                          updateInfo?.state === 'up-to-date' ? '#16a34a' : 'inherit'
                 }}>
                   {updateInfo?.state === 'up-to-date' ? 'Up to Date' :
                    updateInfo?.state === 'available' ? 'Update Available' :
                    updateInfo?.state === 'downloading' ? 'Downloading...' :
                    updateInfo?.state === 'downloaded' ? 'Ready to Install' :
+                   updateInfo?.state === 'installing' ? 'Installing & Restarting...' :
+                   updateInfo?.state === 'installed' ? 'Updated Successfully' :
                    updateInfo?.state === 'checking' ? 'Checking GitHub...' :
                    (updateInfo?.state || 'Ready')}
                 </strong>{' '}
                 {updateInfo?.version ? `(v${updateInfo.version})` : ''}
               </div>
-              {updateInfo?.percent !== undefined && (
-                <div style={{ marginTop: 4 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 2 }}>
-                    <span>Downloading update:</span>
-                    <strong>{updateInfo.percent}%</strong>
+
+              {updateInfo?.state === 'available' && (
+                <div style={{
+                  marginTop: 8,
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  background: 'rgba(2, 132, 199, 0.08)',
+                  border: '1px solid rgba(2, 132, 199, 0.35)',
+                  color: '#0369a1'
+                }}>
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>
+                    Update Available — Version v{updateInfo.version}
                   </div>
-                  <div style={{ width: '100%', height: 6, background: '#e2e8f0', borderRadius: 3, overflow: 'hidden' }}>
-                    <div style={{ width: `${updateInfo.percent}%`, height: '100%', background: 'var(--primary, #0284c7)', transition: 'width 0.2s' }} />
+                  <div style={{ fontSize: 11, marginTop: 2 }}>
+                    A newer version is ready on GitHub. Click Download Update below to fetch it.
+                  </div>
+                  <div style={{ marginTop: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-update-download-glow"
+                      onClick={() => window.electronAPI.downloadUpdate()}
+                    >
+                      <Download size={14} /> Download Update (v{updateInfo.version})
+                    </button>
                   </div>
                 </div>
               )}
+
+              {updateInfo?.state === 'downloading' && updateInfo?.percent !== undefined && (
+                <div style={{
+                  marginTop: 8,
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  background: 'rgba(2, 132, 199, 0.06)',
+                  border: '1px solid rgba(2, 132, 199, 0.25)'
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
+                    <span style={{ fontWeight: 600 }}>Downloading update...</span>
+                    <strong>
+                      {updateInfo.percent}%
+                      {updateInfo.total > 0 ? ` (${(updateInfo.transferred / 1048576).toFixed(1)} / ${(updateInfo.total / 1048576).toFixed(1)} MB)` : ''}
+                    </strong>
+                  </div>
+                  <div style={{ width: '100%', height: 8, background: '#e2e8f0', borderRadius: 4, overflow: 'hidden' }}>
+                    <div style={{ width: `${updateInfo.percent}%`, height: '100%', background: 'linear-gradient(90deg, #0284c7, #38bdf8)', transition: 'width 0.2s' }} />
+                  </div>
+                </div>
+              )}
+
+              {updateInfo?.state === 'downloaded' && (
+                <div style={{
+                  marginTop: 8,
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  background: 'rgba(22, 163, 74, 0.08)',
+                  border: '1px solid rgba(22, 163, 74, 0.35)',
+                  color: '#15803d'
+                }}>
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>
+                    Update Ready to Install — Version v{updateInfo.version}
+                  </div>
+                  <div style={{ fontSize: 11, marginTop: 2 }}>
+                    Download verified. Click Install Update to close the app, approve Windows UAC, install v{updateInfo.version}, and restart automatically.
+                  </div>
+                  <div style={{ marginTop: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-update-install-glow"
+                      onClick={() => window.electronAPI.installUpdate()}
+                    >
+                      <RefreshCw size={14} /> Install Update (v{updateInfo.version})
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {updateInfo?.state === 'installed' && (
+                <div style={{
+                  marginTop: 8,
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  background: 'rgba(22, 163, 74, 0.08)',
+                  border: '1px solid rgba(22, 163, 74, 0.35)',
+                  color: '#15803d',
+                  fontSize: 12,
+                  fontWeight: 600
+                }}>
+                  Verified: Application updated{updateInfo.previousVersion ? ` from v${updateInfo.previousVersion}` : ''} to v{updateInfo.version} ({appVersion}).
+                </div>
+              )}
+
               {updateInfo?.error && (
-                <div style={{ color: '#dc2626', marginTop: 4, wordBreak: 'break-word', fontSize: 11 }}>
+                <div style={{ color: '#dc2626', marginTop: 6, wordBreak: 'break-word', fontSize: 11, fontWeight: 600 }}>
                   ⚠️ {updateInfo.error}
                 </div>
               )}
             </div>
-            <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn btn-xs btn-primary"
-                disabled={busy === 'update' || updateInfo?.state === 'checking' || updateInfo?.state === 'downloading'}
+                disabled={busy === 'update' || updateInfo?.state === 'checking' || updateInfo?.state === 'downloading' || updateInfo?.state === 'installing'}
                 onClick={handleCheckUpdates}
               >
                 {busy === 'update' || updateInfo?.state === 'checking' ? (
@@ -408,16 +533,6 @@ export default function DeveloperDesktopPanel() {
                   </>
                 )}
               </button>
-              {updateInfo?.state === 'available' && (
-                <button type="button" className="btn btn-xs btn-secondary" onClick={() => window.electronAPI.downloadUpdate()}>
-                  <Download size={12} /> Download Update
-                </button>
-              )}
-              {updateInfo?.state === 'downloaded' && (
-                <button type="button" className="btn btn-xs btn-success" onClick={() => window.electronAPI.installUpdate()}>
-                  <RefreshCw size={12} /> Install &amp; Restart
-                </button>
-              )}
             </div>
           </div>
         </div>

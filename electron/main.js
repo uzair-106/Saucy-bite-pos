@@ -165,10 +165,65 @@ function formatUpdaterError(err) {
   return msg.split('\n')[0].slice(0, 180);
 }
 
+function stopLocalBackend() {
+  return new Promise((resolve) => {
+    if (!serverProcess || serverProcess.killed) {
+      serverProcess = null;
+      return resolve();
+    }
+    const pid = serverProcess.pid;
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      serverProcess = null;
+      resolve();
+    };
+    serverProcess.once('exit', done);
+    try {
+      serverProcess.kill('SIGTERM');
+    } catch (_) {}
+    setTimeout(() => {
+      if (!settled && process.platform === 'win32' && pid) {
+        try {
+          require('child_process').execFileSync('taskkill', ['/F', '/PID', String(pid), '/T'], { stdio: 'ignore' });
+        } catch (_) {}
+      }
+      done();
+    }, 1200);
+  });
+}
+
 function setupUpdater() {
   autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.forceDevUpdateConfig = true; // Allows testing updates in dev/unpacked mode
+
+  const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+  let downloadedUpdateVersion = null;
+  let currentUpdateStatus = { state: 'idle', version: app.getVersion() };
+
+  // Verify whether a previously triggered update actually applied
+  try {
+    if (fs.existsSync(pendingUpdatePath)) {
+      const pending = JSON.parse(fs.readFileSync(pendingUpdatePath, 'utf8'));
+      fs.unlinkSync(pendingUpdatePath);
+      const currentVer = app.getVersion();
+      if (pending?.targetVersion && currentVer === pending.targetVersion) {
+        currentUpdateStatus = {
+          state: 'installed',
+          version: currentVer,
+          previousVersion: pending.previousVersion || ''
+        };
+      } else if (pending?.targetVersion) {
+        currentUpdateStatus = {
+          state: 'error',
+          version: currentVer,
+          error: `Update to v${pending.targetVersion} did not complete (still running v${currentVer}). Please approve Windows UAC or run the installer as Administrator.`
+        };
+      }
+    }
+  } catch (_) {}
 
   // Explicitly configure GitHub Releases feed to ensure it always uses correct repo
   const ghToken = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
@@ -186,6 +241,7 @@ function setupUpdater() {
 
   // Safe sender: always checks mainWindow is alive before sending IPC
   const sendStatus = (payload) => {
+    currentUpdateStatus = payload;
     if (mainWindow && !mainWindow.isDestroyed()) {
       try { mainWindow.webContents.send('updater:status', payload); } catch (_) {}
     }
@@ -194,8 +250,21 @@ function setupUpdater() {
   autoUpdater.on('checking-for-update', () => sendStatus({ state: 'checking' }));
   autoUpdater.on('update-available', (info) => sendStatus({ state: 'available', version: info.version, releaseNotes: info.releaseNotes }));
   autoUpdater.on('update-not-available', (info) => sendStatus({ state: 'up-to-date', version: info.version || app.getVersion() }));
-  autoUpdater.on('download-progress', (prog) => sendStatus({ state: 'downloading', percent: Math.round(prog.percent || 0) }));
-  autoUpdater.on('update-downloaded', (info) => sendStatus({ state: 'downloaded', version: info.version }));
+  autoUpdater.on('download-progress', (prog) => sendStatus({
+    state: 'downloading',
+    percent: Math.round(prog.percent || 0),
+    transferred: prog.transferred || 0,
+    total: prog.total || 0
+  }));
+  autoUpdater.on('update-downloaded', (info) => {
+    if (!info?.version || info.version === app.getVersion()) {
+      downloadedUpdateVersion = null;
+      sendStatus({ state: 'up-to-date', version: app.getVersion() });
+      return;
+    }
+    downloadedUpdateVersion = info.version;
+    sendStatus({ state: 'downloaded', version: info.version });
+  });
   autoUpdater.on('error', (err) => {
     const isNoRelease = /404|Cannot find latest\.yml|No published versions/i.test(String(err?.message || err));
     if (isNoRelease) {
@@ -236,9 +305,41 @@ function setupUpdater() {
     }
   });
 
-  ipcMain.handle('updater:install', () => {
-    // isSilent=true: no installer dialog shown; isForceRunAfter=true: relaunch after install
-    autoUpdater.quitAndInstall(true, true);
+  ipcMain.handle('updater:get-status', () => currentUpdateStatus);
+
+  ipcMain.handle('updater:install', async () => {
+    try {
+      if (!downloadedUpdateVersion || downloadedUpdateVersion === app.getVersion()) {
+        const errMsg = 'No verified newer update is downloaded yet.';
+        sendStatus({ state: 'error', error: errMsg });
+        return { success: false, error: errMsg };
+      }
+      fs.writeFileSync(
+        pendingUpdatePath,
+        JSON.stringify({
+          targetVersion: downloadedUpdateVersion,
+          previousVersion: app.getVersion(),
+          startedAt: new Date().toISOString()
+        }),
+        'utf8'
+      );
+      sendStatus({ state: 'installing', version: downloadedUpdateVersion });
+      await stopLocalBackend();
+      app.releaseSingleInstanceLock();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.removeAllListeners('close');
+        mainWindow.close();
+      }
+      setImmediate(() => {
+        autoUpdater.quitAndInstall(true, true);
+      });
+      return { success: true };
+    } catch (err) {
+      try { if (fs.existsSync(pendingUpdatePath)) fs.unlinkSync(pendingUpdatePath); } catch (_) {}
+      const friendly = formatUpdaterError(err);
+      sendStatus({ state: 'error', error: friendly });
+      return { success: false, error: friendly };
+    }
   });
 }
 
