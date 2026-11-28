@@ -8,11 +8,11 @@
 ; Change this installer password before building release
 !define INSTALLER_PASSWORD "SaucyBite@2026"
 
-Var Dialog
-Var PasswordInput
-Var EnteredPassword
-
 !ifndef BUILD_UNINSTALLER
+  Var Dialog
+  Var PasswordInput
+  Var EnteredPassword
+
   Page custom PasswordPageCreate PasswordPageLeave
 
   Function PasswordPageCreate
