@@ -2,8 +2,10 @@
 // Works in all modern browsers without external audio assets and handles browser autoplay policies
 
 let audioCtx = null;
+let hasUserGesture = false;
 
 function getAudioContext() {
+  if (!hasUserGesture) return null;
   if (!audioCtx) {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     if (AudioContextClass) {
@@ -19,6 +21,7 @@ function getAudioContext() {
 // Unlock audio on first user gesture
 if (typeof window !== 'undefined') {
   const unlock = () => {
+    hasUserGesture = true;
     const ctx = getAudioContext();
     if (ctx && ctx.state === 'suspended') {
       ctx.resume().catch(() => {});

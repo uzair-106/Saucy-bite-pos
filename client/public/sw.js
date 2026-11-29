@@ -138,16 +138,23 @@ self.addEventListener('fetch', (event) => {
         }).catch(() => {});
         return cachedResponse;
       }
-      return fetch(event.request).then((networkResponse) => {
-        // Cache new assets on the fly
-        if (event.request.method === 'GET' && networkResponse.status === 200) {
-          const clonedResponse = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, clonedResponse);
+      return fetch(event.request)
+        .then((networkResponse) => {
+          // Cache new assets on the fly
+          if (event.request.method === 'GET' && networkResponse.status === 200) {
+            const clonedResponse = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, clonedResponse);
+            });
+          }
+          return networkResponse;
+        })
+        .catch(() => {
+          return new Response('Network error', {
+            status: 503,
+            statusText: 'Service Unavailable'
           });
-        }
-        return networkResponse;
-      });
+        });
     })
   );
 });
