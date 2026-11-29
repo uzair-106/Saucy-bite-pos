@@ -1094,45 +1094,51 @@ export default function POS() {
       }
 
       let res;
+      let queuedInBrowser = false;
+      const isElectronApp = typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
+
       if (editingOrderId) {
         res = await axios.put(`/api/orders/${editingOrderId}`, orderData)
+      } else if (!isOnline && !isElectronApp) {
+        // Web browser without network -> queue locally in IndexedDB
+        await savePendingOrder(orderData)
+        setPendingCount(prev => prev + 1)
+        queuedInBrowser = true
+        toast.success('Order placed successfully! Sync pending — order will sync when internet is restored.', { duration: 4500 })
+        if (shouldPrint) {
+          printThermalSlip(method, 'OFFLINE-' + orderData.client_order_id.slice(0, 8), '-', receivedAmount)
+        }
       } else {
-        if (!isOnline) {
-          // Offline mode
-          await savePendingOrder(orderData)
-          setPendingCount(prev => prev + 1)
-          toast.success('Offline! Order saved locally and will sync when online.', { duration: 5000 })
-          // We still "print" but it's offline
-          if (shouldPrint) {
-            printThermalSlip(method, 'OFFLINE-' + orderData.client_order_id.slice(0, 8), '-', receivedAmount)
-          }
-        } else {
-          try {
-            res = await axios.post('/api/orders', orderData)
-          } catch (netErr) {
-            // ONLY Save offline if it's a REAL network error (no response)
-            // If the server responded with 500, it's a BUG, not an offline issue.
-            if (!netErr.response) {
-              console.error('Network error during order submission, saving offline:', netErr)
-              await savePendingOrder(orderData)
-              setPendingCount(prev => prev + 1)
-              toast.error('Network Error! Order saved locally for later sync.')
-              if (shouldPrint) {
-                printThermalSlip(method, 'OFFLINE-' + orderData.client_order_id.slice(0, 8), '-', receivedAmount)
-              }
-              throw netErr
-            } else {
-              // Server error (500 etc) - do not save offline, just show error
-              throw netErr
+        try {
+          res = await axios.post('/api/orders', orderData)
+        } catch (netErr) {
+          // ONLY save to browser queue if it's a real network error (no server response)
+          if (!netErr.response) {
+            console.error('Network error during order submission, queueing locally:', netErr)
+            await savePendingOrder(orderData)
+            setPendingCount(prev => prev + 1)
+            queuedInBrowser = true
+            toast.success('Order placed successfully! Sync pending — order will sync when internet is restored.', { duration: 4500 })
+            if (shouldPrint) {
+              printThermalSlip(method, 'OFFLINE-' + orderData.client_order_id.slice(0, 8), '-', receivedAmount)
             }
+          } else {
+            throw netErr
           }
         }
       }
 
       const orderId = res?.data?.order?.id || editingOrderId || 'N/A'
       const slipNumber = res?.data?.order?.order_number || res?.data?.order?.slip_number || '-'
-      if (isOnline) {
-        toast.success(method === 'Hold' ? 'Order placed into Live Orders!' : 'Order Paid & Settled!', { duration: 3000 })
+      if (!queuedInBrowser && res?.data) {
+        const { appMode, synced, syncPending } = res.data;
+        if (appMode === 'desktop_only') {
+          toast.success('Order placed successfully!', { duration: 3000 });
+        } else if (syncPending || synced === false) {
+          toast.success('Order placed successfully! Sync pending — order will sync when internet is restored.', { duration: 4500 });
+        } else {
+          toast.success('Order placed successfully!', { duration: 3000 });
+        }
         if (shouldPrint) {
           printThermalSlip(method, orderId, slipNumber, receivedAmount)
         }

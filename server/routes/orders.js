@@ -436,7 +436,22 @@ router.post('/', authenticateToken, async (req, res) => {
     }
 
     await client.query('COMMIT');
-    res.status(201).json({ success: true, order });
+
+    const syncService = require('../services/syncService');
+    const appMode = syncService.config?.appMode || (syncService.isOnlineSyncEnabled() ? 'live_system' : 'desktop_only');
+    let synced = false;
+    let syncPending = false;
+
+    if (appMode === 'live_system' && syncService.isOnlineSyncEnabled()) {
+      const syncResult = await Promise.race([
+        syncService.syncSingleOrderNow(order.id),
+        new Promise((resolve) => setTimeout(() => resolve({ synced: false }), 2500))
+      ]);
+      synced = Boolean(syncResult?.synced);
+      syncPending = !synced;
+    }
+
+    res.status(201).json({ success: true, order, appMode, synced, syncPending });
   } catch (err) {
     console.error('❌ Order insertion failed:', err);
     await client.query('ROLLBACK');

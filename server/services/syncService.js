@@ -244,6 +244,25 @@ class SyncService extends EventEmitter {
     this.notifyDataMutation('orders');
   }
 
+  async syncSingleOrderNow(orderId) {
+    if (!this.isOnlineSyncEnabled()) return { synced: false, reason: 'desktop_only' };
+    const cloudPool = pool.getCloudPool();
+    if (!cloudPool) return { synced: false, reason: 'no_cloud_pool' };
+    try {
+      await cloudPool.query('SELECT 1');
+      await this.ensureNeonAligned(cloudPool);
+      const orderTables = ['orders', 'order_items', 'transactions', 'order_item_usage', 'khata_transactions'];
+      for (const tbl of orderTables) {
+        await this._pushTableRows(cloudPool, tbl, 50);
+      }
+      const checkRes = await pool.query('SELECT synced_at FROM orders WHERE id = $1', [orderId]);
+      const isSynced = Boolean(checkRes.rows[0]?.synced_at);
+      return { synced: isSynced };
+    } catch (err) {
+      return { synced: false, error: err.message };
+    }
+  }
+
   applySchedule() {
     if (this.timer) {
       clearInterval(this.timer);
