@@ -1104,7 +1104,7 @@ export default function POS() {
         await savePendingOrder(orderData)
         setPendingCount(prev => prev + 1)
         queuedInBrowser = true
-        toast.success('Order placed successfully! Sync pending — order will sync when internet is restored.', { duration: 4500 })
+        toast.success('Offline order placed successfully! It will sync when internet is restored.', { duration: 4500 })
         if (shouldPrint) {
           printThermalSlip(method, 'OFFLINE-' + orderData.client_order_id.slice(0, 8), '-', receivedAmount)
         }
@@ -1118,7 +1118,7 @@ export default function POS() {
             await savePendingOrder(orderData)
             setPendingCount(prev => prev + 1)
             queuedInBrowser = true
-            toast.success('Order placed successfully! Sync pending — order will sync when internet is restored.', { duration: 4500 })
+            toast.success('Offline order placed successfully! It will sync when internet is restored.', { duration: 4500 })
             if (shouldPrint) {
               printThermalSlip(method, 'OFFLINE-' + orderData.client_order_id.slice(0, 8), '-', receivedAmount)
             }
@@ -1131,13 +1131,11 @@ export default function POS() {
       const orderId = res?.data?.order?.id || editingOrderId || 'N/A'
       const slipNumber = res?.data?.order?.order_number || res?.data?.order?.slip_number || '-'
       if (!queuedInBrowser && res?.data) {
-        const { appMode, synced, syncPending } = res.data;
-        if (appMode === 'desktop_only') {
+        const hasInternet = navigator.onLine || res.data.synced === true;
+        if (hasInternet) {
           toast.success('Order placed successfully!', { duration: 3000 });
-        } else if (syncPending || synced === false) {
-          toast.success('Order placed successfully! Sync pending — order will sync when internet is restored.', { duration: 4500 });
         } else {
-          toast.success('Order placed successfully!', { duration: 3000 });
+          toast.success('Offline order placed successfully! It will sync when internet is restored.', { duration: 4500 });
         }
         if (shouldPrint) {
           printThermalSlip(method, orderId, slipNumber, receivedAmount)
