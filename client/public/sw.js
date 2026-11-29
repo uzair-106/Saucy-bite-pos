@@ -150,10 +150,10 @@ self.addEventListener('fetch', (event) => {
           return networkResponse;
         })
         .catch(() => {
-          return new Response('Network error', {
-            status: 503,
-            statusText: 'Service Unavailable'
-          });
+          if (event.request.headers.get('accept')?.includes('text/html')) {
+            return caches.match('/index.html') || caches.match('/') || Response.error();
+          }
+          return Response.error();
         });
     })
   );

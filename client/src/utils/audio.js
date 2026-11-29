@@ -4,15 +4,20 @@
 let audioCtx = null;
 let hasUserGesture = false;
 
+function isUserActivated() {
+  return typeof navigator === 'undefined' || !navigator.userActivation || navigator.userActivation.isActive;
+}
+
 function getAudioContext() {
   if (!hasUserGesture) return null;
   if (!audioCtx) {
+    if (!isUserActivated()) return null;
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     if (AudioContextClass) {
       audioCtx = new AudioContextClass();
     }
   }
-  if (audioCtx && audioCtx.state === 'suspended') {
+  if (audioCtx && audioCtx.state === 'suspended' && isUserActivated()) {
     audioCtx.resume().catch(() => {});
   }
   return audioCtx;
@@ -21,15 +26,18 @@ function getAudioContext() {
 // Unlock audio on first user gesture
 if (typeof window !== 'undefined') {
   const unlock = () => {
+    if (!isUserActivated()) return;
     hasUserGesture = true;
     const ctx = getAudioContext();
     if (ctx && ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
     }
-    window.removeEventListener('pointerdown', unlock);
+    window.removeEventListener('click', unlock);
+    window.removeEventListener('touchstart', unlock);
     window.removeEventListener('keydown', unlock);
   };
-  window.addEventListener('pointerdown', unlock, { passive: true });
+  window.addEventListener('click', unlock, { passive: true });
+  window.addEventListener('touchstart', unlock, { passive: true });
   window.addEventListener('keydown', unlock, { passive: true });
 }
 
