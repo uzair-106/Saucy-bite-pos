@@ -71,13 +71,15 @@ export const clearPendingOrders = async () => {
 };
 
 export const saveCategories = async (categories) => {
+  if (!Array.isArray(categories)) return;
+  const deduped = Array.from(new Map(categories.filter(c => c && c.id != null).map(c => [c.id, c])).values());
   const db = await initDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['categories'], 'readwrite');
     const store = tx.objectStore('categories');
     const clearReq = store.clear();
     clearReq.onsuccess = () => {
-      for (const cat of categories) {
+      for (const cat of deduped) {
         store.put(cat);
       }
     };
@@ -92,19 +94,21 @@ export const getCategories = async () => {
     const tx = db.transaction(['categories'], 'readonly');
     const store = tx.objectStore('categories');
     const req = store.getAll();
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => resolve(req.result || []);
     req.onerror = () => reject(req.error);
   });
 };
 
 export const saveMenuItems = async (items) => {
+  if (!Array.isArray(items)) return;
+  const deduped = Array.from(new Map(items.filter(i => i && i.id != null).map(i => [i.id, i])).values());
   const db = await initDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['menu_items'], 'readwrite');
     const store = tx.objectStore('menu_items');
     const clearReq = store.clear();
     clearReq.onsuccess = () => {
-      for (const item of items) {
+      for (const item of deduped) {
         store.put(item);
       }
     };

@@ -24,11 +24,17 @@ import { CURRENCY } from '../config'
 import { BRAND_NAME } from '../branding'
 import OrderDetailModal from '../components/OrderDetailModal'
 
-const today = () => new Date().toISOString().split('T')[0]
+const getLocalDateStr = (d = new Date()) => {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+const today = () => getLocalDateStr()
 const weekAgo = () => {
   const d = new Date()
   d.setDate(d.getDate() - 7)
-  return d.toISOString().split('T')[0]
+  return getLocalDateStr(d)
 }
 
 export default function Reports({ isTodaySales = false }) {
@@ -64,7 +70,14 @@ export default function Reports({ isTodaySales = false }) {
   useEffect(() => { 
     load()
     const interval = setInterval(load, 180000) // Auto-refresh every 3 mins
-    return () => clearInterval(interval)
+    const onRefresh = () => load()
+    window.addEventListener('app_global_refresh', onRefresh)
+    window.addEventListener('order_placed', onRefresh)
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('app_global_refresh', onRefresh)
+      window.removeEventListener('order_placed', onRefresh)
+    }
   }, [from, to])
 
   useEffect(() => {

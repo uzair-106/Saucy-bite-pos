@@ -4,8 +4,8 @@ const cors = require('cors');
 const pool = require('./db');
 const { ensureAlignedSchema } = require('./utils/schemaAlign');
 
-// Database initialization & schema alignment
-(async () => {
+// Database initialization & schema alignment (awaited by API routes so queries never hit an unaligned DB)
+const schemaReadyPromise = (async () => {
   try {
     await ensureAlignedSchema(pool, process.env.ELECTRON_DESKTOP === 'true' ? 'Local' : 'Cloud');
     // Ensure developer role for uzair account
@@ -18,6 +18,12 @@ const { ensureAlignedSchema } = require('./utils/schemaAlign');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/health') return next();
+  await schemaReadyPromise;
+  next();
+});
 
 // CORS — allowed origins (add your deployed frontend URLs here)
 const ALLOWED_ORIGINS = [

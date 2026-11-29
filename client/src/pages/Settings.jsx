@@ -347,11 +347,12 @@ export default function Settings() {
     const newEnabled = !showMenuImages;
     setShowMenuImages(newEnabled);
     localStorage.setItem('show_menu_images', JSON.stringify({ enabled: newEnabled }));
+    window.dispatchEvent(new Event('menu_images_settings_updated'));
     try {
       await axios.post(`${API}/api/settings/show_menu_images`, { enabled: newEnabled }, {
         headers: { Authorization: `Bearer ${getToken()}` }
       });
-      toast.success(newEnabled ? 'Menu item images enabled in POS & PVS' : 'Menu item images hidden in POS & PVS');
+      toast.success(newEnabled ? 'Image Display: ON (Images visible across app)' : 'Image Display: OFF (Text-only layout)');
     } catch (err) {
       console.error('Error saving menu image setting:', err);
       toast.error('Failed to save menu image setting');

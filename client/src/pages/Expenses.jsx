@@ -47,6 +47,13 @@ export default function Expenses() {
   const [saving, setSaving] = useState(false)
   const [auditModalItem, setAuditModalItem] = useState(null)
 
+  const getLocalDate = (d = new Date()) => {
+    const y = d.getFullYear()
+    const m = String(d.getMonth() + 1).padStart(2, '0')
+    const day = String(d.getDate()).padStart(2, '0')
+    return `${y}-${m}-${day}`
+  }
+
   // Form State
   const [form, setForm] = useState({
     category: 'Fuel',
@@ -54,8 +61,8 @@ export default function Expenses() {
     expense_name: '',
     amount: '',
     quantity: '1',
-    billing_period: new Date().toISOString().slice(0, 7), // YYYY-MM
-    expense_date: new Date().toISOString().slice(0, 10),
+    billing_period: getLocalDate().slice(0, 7), // YYYY-MM
+    expense_date: getLocalDate(),
     notes: ''
   })
 
@@ -93,6 +100,9 @@ export default function Expenses() {
 
   useEffect(() => {
     fetchExpenses()
+    const onRefresh = () => fetchExpenses()
+    window.addEventListener('app_global_refresh', onRefresh)
+    return () => window.removeEventListener('app_global_refresh', onRefresh)
   }, [preset, selectedCategory, search])
 
   const handleApplyCustomDate = (e) => {

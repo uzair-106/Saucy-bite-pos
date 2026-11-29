@@ -102,7 +102,14 @@ export default function Dashboard() {
   useEffect(() => {
     loadStats()
     const interval = setInterval(loadStats, 180000) // Auto-refresh every 3 mins
-    return () => clearInterval(interval)
+    const onRefresh = () => loadStats()
+    window.addEventListener('app_global_refresh', onRefresh)
+    window.addEventListener('order_placed', onRefresh)
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('app_global_refresh', onRefresh)
+      window.removeEventListener('order_placed', onRefresh)
+    }
   }, [])
 
   useEffect(() => {

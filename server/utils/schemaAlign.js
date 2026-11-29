@@ -48,8 +48,10 @@ async function ensureAlignedSchema(targetPool, label = 'DB') {
     `);
     await client.query('ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()');
 
-    // Per-size recipes
+    // Per-size recipes & stock deduction flags
+    await client.query('ALTER TABLE items ADD COLUMN IF NOT EXISTS deduct_stock BOOLEAN DEFAULT true');
     await client.query('ALTER TABLE recipes ADD COLUMN IF NOT EXISTS size_label VARCHAR(50)');
+    await client.query('ALTER TABLE recipes ADD COLUMN IF NOT EXISTS deduct_stock BOOLEAN DEFAULT true');
     await client.query(`
       DO $$ BEGIN
         BEGIN ALTER TABLE recipes DROP CONSTRAINT IF EXISTS recipes_item_id_stock_id_key;
@@ -59,6 +61,34 @@ async function ensureAlignedSchema(targetPool, label = 'DB') {
           ON recipes (item_id, stock_id, COALESCE(size_label, ''));
         EXCEPTION WHEN duplicate_table THEN NULL; END;
       END $$;
+    `);
+
+    // Stock history FIFO column & index
+    await client.query('ALTER TABLE stock_history ADD COLUMN IF NOT EXISTS remaining_quantity NUMERIC(10,3)');
+    await client.query(`
+      DO $$ BEGIN
+        CREATE INDEX IF NOT EXISTS idx_stock_history_remaining
+        ON stock_history (stock_id, remaining_quantity)
+        WHERE remaining_quantity > 0;
+      EXCEPTION WHEN OTHERS THEN NULL; END $$;
+    `);
+
+    // Khata discount columns
+    await client.query("ALTER TABLE khata_customers ADD COLUMN IF NOT EXISTS default_discount_type VARCHAR(20) DEFAULT 'percent'");
+    await client.query("ALTER TABLE khata_customer_discounts ADD COLUMN IF NOT EXISTS discount_type VARCHAR(20) DEFAULT 'percent'");
+    await client.query('ALTER TABLE khata_customer_discounts ADD COLUMN IF NOT EXISTS discount_value NUMERIC(10,2) DEFAULT 0');
+    await client.query('ALTER TABLE khata_customer_discounts ADD COLUMN IF NOT EXISTS fixed_discount NUMERIC(10,2) DEFAULT 0');
+
+    // Ensure order_item_usage exists before UUID migration (orders.id / order_items.id may still be integer on older local DBs)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS order_item_usage (
+        id SERIAL PRIMARY KEY,
+        order_item_id INTEGER,
+        stock_history_id INTEGER,
+        quantity_used NUMERIC(10,3) NOT NULL,
+        cost_at_time NUMERIC(12,2) NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      )
     `);
 
     // Check if orders.id is still integer -> migrate orders, order_items, transactions, order_item_usage, khata_transactions to UUID
@@ -215,7 +245,7 @@ async function ensureAlignedSchema(targetPool, label = 'DB') {
       'khata_customers', 'khata_customer_discounts', 'orders', 'order_items',
       'transactions', 'order_item_usage', 'stock_history', 'stock_waste_history',
       'khata_transactions', 'expenses', 'daily_closings', 'shift_closings',
-      'daily_production_consumption'
+      'daily_production_consumption', 'saved_orders'
     ];
     for (const tbl of syncTables) {
       await client.query(`

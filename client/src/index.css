@@ -1415,24 +1415,7 @@ tbody tr:hover td {
   gap: 8px;
 }
 
-/* Custom Scrollbar for Project */
-.product-grid::-webkit-scrollbar {
-  width: 8px;
-}
-
-.product-grid::-webkit-scrollbar-track {
-  background: var(--surface);
-  border-radius: 10px;
-}
-
-.product-grid::-webkit-scrollbar-thumb {
-  background: var(--surface-2);
-  border-radius: 10px;
-}
-
-.product-grid::-webkit-scrollbar-thumb:hover {
-  background: #cbd5e1;
-}
+/* Product grid inherits global slim hover-expanding scrollbar */
 
 .product-card {
   border: 1.5px solid var(--surface-2);
@@ -1495,24 +1478,32 @@ tbody tr:hover td {
 }
 
 .add-btn {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
   border: none;
   background: var(--primary);
   color: white;
-  font-size: 14px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
   cursor: pointer;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: all var(--transition);
+  box-shadow: 0 1px 3px rgba(227, 24, 55, 0.22);
+  transition: transform 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
   flex-shrink: 0;
 }
 
 .add-btn:hover {
   background: var(--primary-dark);
-  transform: scale(1.1);
+  transform: scale(1.06);
+  box-shadow: 0 2px 6px rgba(227, 24, 55, 0.32);
+}
+
+.add-btn:active {
+  transform: scale(0.96);
 }
 
 /* ===== CART ===== */
@@ -2039,10 +2030,15 @@ tbody tr:hover td {
   }
 }
 
-/* ===== SCROLLBAR ===== */
+/* ===== SCROLLBAR (Slim by default, smoothly expands on hover) ===== */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.3) transparent;
+}
+
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 11px;
+  height: 11px;
 }
 
 ::-webkit-scrollbar-track {
@@ -2050,12 +2046,26 @@ tbody tr:hover td {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--surface-2);
-  border-radius: 3px;
+  background-color: rgba(100, 116, 139, 0.28);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  transition: background-color 0.2s ease, border-width 0.2s ease;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: #d1d5db;
+*:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(100, 116, 139, 0.42);
+  border-width: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  background-color: rgba(100, 116, 139, 0.56);
+  border-width: 1px;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 /* ===== RESPONSIVE ===== */

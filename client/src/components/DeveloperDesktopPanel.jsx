@@ -13,6 +13,9 @@ export default function DeveloperDesktopPanel() {
   const [busy, setBusy] = useState('')
   const [editingDbUrls, setEditingDbUrls] = useState(false)
   const [dbUrlForm, setDbUrlForm] = useState({ localUrl: '', neonUrl: '' })
+  const [confirmOp, setConfirmOp] = useState(null) // { type: 'pull' | 'push' | 'sync', title, message }
+  const [syncReport, setSyncReport] = useState(null)
+  const [isInstallingUpdate, setIsInstallingUpdate] = useState(false)
 
   const loadAll = async () => {
     try {
@@ -42,6 +45,11 @@ export default function DeveloperDesktopPanel() {
     }).catch(() => {})
     const unsub = window.electronAPI.onUpdateStatus((info) => {
       setUpdateInfo(info)
+      if (info?.state === 'installing') {
+        setIsInstallingUpdate(true)
+      } else if (info?.state === 'error' || info?.state === 'installed' || info?.state === 'downloaded') {
+        if (info?.state !== 'downloaded') setIsInstallingUpdate(false)
+      }
       if (info?.state === 'up-to-date') {
         toast.success(`You are on the latest version (${info.version ? 'v' + info.version : appVersion})!`, { id: 'updater-toast' })
       } else if (info?.state === 'available') {
@@ -75,7 +83,7 @@ export default function DeveloperDesktopPanel() {
     try {
       const res = await axios.post('/api/desktop/sync-now')
       if (res.data?.success) {
-        toast.success(`Synced ${res.data.syncedCount || 0} record(s) to Cloud!`)
+        toast.success(`Synced ${res.data.syncedCount || 0} record(s) between Local & Neon!`)
       } else {
         toast.error(res.data?.error || res.data?.reason || 'Sync did not complete')
       }
@@ -87,11 +95,30 @@ export default function DeveloperDesktopPanel() {
     }
   }
 
+  const handlePushToCloud = async () => {
+    setBusy('push-cloud')
+    try {
+      const res = await axios.post('/api/desktop/push-to-cloud')
+      if (res.data?.success) {
+        setSyncReport(res.data)
+        toast.success(`Pushed ${res.data.pushedCount || 0} record(s) from Local to Neon!`)
+      } else {
+        toast.error(res.data?.error || res.data?.reason || 'Push did not complete')
+      }
+      await loadAll()
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Push to Neon failed')
+    } finally {
+      setBusy('')
+    }
+  }
+
   const handlePullFromCloud = async () => {
     setBusy('pull-cloud')
     try {
       const res = await axios.post('/api/desktop/pull-from-cloud')
       if (res.data?.success) {
+        setSyncReport(res.data)
         toast.success(`Pulled ${res.data.pulledCount || 0} record(s) from Neon to Local!`)
       } else {
         toast.error(res.data?.error || res.data?.reason || 'Pull did not complete')
@@ -101,6 +128,47 @@ export default function DeveloperDesktopPanel() {
       toast.error(err?.response?.data?.error || 'Pull from Neon failed')
     } finally {
       setBusy('')
+    }
+  }
+
+  const handleNeonBackupNow = async () => {
+    setBusy('neon-backup')
+    try {
+      const res = await axios.post('/api/desktop/neon-backup')
+      if (res.data?.success) {
+        toast.success(`Neon backup completed: ${res.data.backedUpCount || 0} record(s) backed up!`)
+      } else {
+        toast.error(res.data?.error || res.data?.reason || 'Neon backup failed')
+      }
+      await loadAll()
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Neon backup failed')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const handleInstallAndRestart = async () => {
+    if (isInstallingUpdate) return
+    setIsInstallingUpdate(true)
+    setUpdateInfo(prev => ({
+      ...(prev || {}),
+      state: 'installing',
+      percent: 15,
+      step: 'Initiating update installation...'
+    }))
+    try {
+      const res = await window.electronAPI.installUpdate()
+      if (res && res.success === false) {
+        setIsInstallingUpdate(false)
+        setUpdateInfo(prev => ({ ...(prev || {}), state: 'error', error: res.error || 'Installation failed.' }))
+        toast.error(res.error || 'Installation failed.', { id: 'updater-toast' })
+      }
+    } catch (err) {
+      setIsInstallingUpdate(false)
+      const msg = err?.message || 'Failed to launch installer.'
+      setUpdateInfo(prev => ({ ...(prev || {}), state: 'error', error: msg }))
+      toast.error(msg, { id: 'updater-toast' })
     }
   }
 
@@ -194,70 +262,225 @@ export default function DeveloperDesktopPanel() {
 
   const sync = status?.sync || {}
   const db = status?.db || {}
+  const isLiveMode = sync.appMode ? sync.appMode === 'live_system' : (sync.onlineSync !== false && !sync.paused)
+  const effectiveReport = syncReport || sync.lastReport
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 16 }}>
-      {/* 1. Sync Mode & Schedule */}
+      {/* Confirmation Modal for Push / Pull */}
+      {confirmOp && (
+        <div style={{
+          position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: 16
+        }}>
+          <div style={{ background: '#fff', borderRadius: 12, padding: 20, maxWidth: 440, width: '100%', boxShadow: '0 20px 45px rgba(0,0,0,0.25)' }}>
+            <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 8 }}>{confirmOp.title}</div>
+            <p style={{ fontSize: 13, color: '#475569', lineHeight: 1.5, margin: '0 0 16px' }}>{confirmOp.message}</p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn btn-sm btn-secondary" onClick={() => setConfirmOp(null)}>Cancel</button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => {
+                  const op = confirmOp.type
+                  setConfirmOp(null)
+                  if (op === 'pull') handlePullFromCloud()
+                  else if (op === 'push') handlePushToCloud()
+                }}
+              >
+                Confirm &amp; Proceed
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 1. Application Setup Mode & Sync Dashboard */}
       <div className="form-group" style={{ background: 'var(--surface-2, #f8f9fa)', padding: 18, borderRadius: 10, border: '1px solid var(--border-color, #e0e0e0)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
           <div>
             <div style={{ fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <RefreshCw size={16} /> Operating Mode &amp; Cloud Sync
+              <RefreshCw size={16} /> Application Mode &amp; Sync Dashboard
             </div>
             <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
-              Mode: <strong style={{ color: sync.onlineSync !== false && !sync.paused ? '#16a34a' : '#d97706' }}>
-                {sync.onlineSync !== false && !sync.paused ? 'Online Sync Mode (Desktop + Web Synced)' : 'Desktop-Only Local Mode (Offline / Local DB Only)'}
+              Current Mode:{' '}
+              <strong style={{ color: isLiveMode ? '#16a34a' : '#d97706' }}>
+                {isLiveMode ? 'Mode B: Live System (Desktop + Web)' : 'Mode A: Desktop Only (Local System)'}
               </strong>
-              {' • '}Status: <strong>{sync.paused ? 'Paused / Local Only' : (sync.lastStatus || 'idle')}</strong>
-              {sync.lastSyncAt ? ` • Last Sync: ${new Date(sync.lastSyncAt).toLocaleString()}` : ''}
-              {sync.pendingQueue > 0 ? ` • Retry Queue: ${sync.pendingQueue}` : ''}
             </p>
-            {sync.lastError && <p style={{ margin: '4px 0 0', fontSize: 12, color: '#dc2626' }}>Last Error: {sync.lastError}</p>}
           </div>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
-              className={`btn btn-sm ${sync.onlineSync !== false && !sync.paused ? 'btn-success' : 'btn-secondary'}`}
+              className={`btn btn-sm ${!isLiveMode ? 'btn-primary' : 'btn-secondary'}`}
               disabled={busy === 'sync-cfg'}
-              onClick={() => {
-                const nextOnline = !(sync.onlineSync !== false && !sync.paused);
-                handleSyncConfig({ onlineSync: nextOnline, paused: !nextOnline });
-              }}
+              onClick={() => handleSyncConfig({ appMode: 'desktop_only', onlineSync: false, paused: true })}
             >
-              {sync.onlineSync !== false && !sync.paused
-                ? <><Pause size={14} /> Online Sync: ON (Switch to Local)</>
-                : <><Play size={14} /> Online Sync: OFF (Switch to Online)</>}
+              <HardDrive size={14} /> Desktop Only (Local)
             </button>
-            <button type="button" className="btn btn-sm btn-primary" disabled={busy === 'sync-now' || sync.paused} onClick={handleSyncNow}>
-              <RefreshCw size={14} /> {busy === 'sync-now' ? 'Syncing...' : 'Sync Now'}
-            </button>
-            <button type="button" className="btn btn-sm btn-secondary" disabled={busy === 'pull-cloud' || sync.paused} onClick={handlePullFromCloud}>
-              <RefreshCw size={14} /> {busy === 'pull-cloud' ? 'Pulling...' : 'Pull Neon → Local'}
+            <button
+              type="button"
+              className={`btn btn-sm ${isLiveMode ? 'btn-success' : 'btn-secondary'}`}
+              disabled={busy === 'sync-cfg'}
+              onClick={() => handleSyncConfig({ appMode: 'live_system', onlineSync: true, paused: false })}
+            >
+              <Play size={14} /> Live System (Desktop + Web)
             </button>
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <span style={{ fontSize: 12, fontWeight: 600 }}>Schedule:</span>
-          {[
-            { id: 'quick', label: 'Quick (Instant / 10s)' },
-            { id: 'on_connect', label: 'On Internet Connect' },
-            { id: 'hourly', label: 'Hourly' },
-            { id: 'daily', label: 'Daily' },
-            { id: 'weekly', label: 'Weekly' },
-            { id: 'manual', label: 'Manual Only' }
-          ].map(opt => (
-            <button
-              key={opt.id}
-              type="button"
-              className={`btn btn-xs ${sync.schedule === opt.id ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => handleSyncConfig({ schedule: opt.id })}
-            >
-              {opt.label}
-            </button>
-          ))}
+        {/* Sync Status Metrics Grid */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginBottom: 12 }}>
+          <div style={{ background: '#fff', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: 11, color: '#64748b' }}>Last Successful Sync</div>
+            <div style={{ fontSize: 12, fontWeight: 700, marginTop: 2 }}>
+              {sync.lastSyncAt ? new Date(sync.lastSyncAt).toLocaleString() : 'Never'}
+            </div>
+          </div>
+          <div style={{ background: '#fff', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: 11, color: '#64748b' }}>Pending Sync Records</div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: (sync.pendingSyncCount || 0) > 0 ? '#d97706' : '#16a34a', marginTop: 2 }}>
+              {sync.pendingSyncCount ?? sync.pendingQueue ?? 0}
+            </div>
+          </div>
+          <div style={{ background: '#fff', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: 11, color: '#64748b' }}>Failed Sync Records</div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: (sync.failedQueueCount || 0) > 0 ? '#dc2626' : '#16a34a', marginTop: 2 }}>
+              {sync.failedQueueCount ?? 0}
+            </div>
+          </div>
+          <div style={{ background: '#fff', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: 11, color: '#64748b' }}>{isLiveMode ? 'Next Scheduled Sync' : 'Next 12:00 AM Backup'}</div>
+            <div style={{ fontSize: 12, fontWeight: 700, marginTop: 2 }}>
+              {isLiveMode
+                ? (sync.schedule === 'realtime' || sync.schedule === 'quick' ? 'Real-Time (5s)' : (sync.nextSyncAt ? new Date(sync.nextSyncAt).toLocaleTimeString() : 'Manual'))
+                : (sync.neonBackupEnabled && sync.nextBackupAt ? new Date(sync.nextBackupAt).toLocaleString() : 'Disabled')}
+            </div>
+          </div>
         </div>
+
+        {/* Mode-Specific Controls */}
+        {isLiveMode ? (
+          <div style={{ background: '#fff', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 12 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>Live System Synchronization Interval</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              {[
+                { id: 'realtime', label: 'Real-Time Sync (Instant)' },
+                { id: '1h', label: 'Every 1 hour' },
+                { id: '2h', label: 'Every 2 hours' },
+                { id: '4h', label: 'Every 4 hours' },
+                { id: '6h', label: 'Every 6 hours' }
+              ].map(opt => {
+                const active = sync.schedule === opt.id || (opt.id === 'realtime' && sync.schedule === 'quick')
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={busy === 'sync-cfg'}
+                    className={`btn btn-xs ${active ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => handleSyncConfig({ schedule: opt.id })}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : (
+          <div style={{ background: '#fff', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 700 }}>Optional Neon Cloud Backup (Daily at 12:00 AM)</div>
+                <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>
+                  Local operations always continue working offline. When enabled, incremental backups run daily at 12:00 AM with automatic retry.
+                </div>
+                <div style={{ fontSize: 11.5, marginTop: 4, color: '#475569' }}>
+                  Backup Status: <strong>{sync.lastBackupStatus || 'idle'}</strong>
+                  {sync.lastBackupAt ? ` • Last Backup: ${new Date(sync.lastBackupAt).toLocaleString()}` : ''}
+                  {sync.lastBackupError ? <span style={{ color: '#dc2626' }}> • Error: {sync.lastBackupError}</span> : ''}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`btn btn-xs ${sync.neonBackupEnabled ? 'btn-success' : 'btn-secondary'}`}
+                  disabled={busy === 'sync-cfg'}
+                  onClick={() => handleSyncConfig({ neonBackupEnabled: !sync.neonBackupEnabled })}
+                >
+                  Enable Neon Cloud Backup: {sync.neonBackupEnabled ? 'ON' : 'OFF'}
+                </button>
+                {sync.neonBackupEnabled && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    disabled={busy === 'neon-backup'}
+                    onClick={handleNeonBackupNow}
+                  >
+                    <RefreshCw size={12} className={busy === 'neon-backup' ? 'spin' : ''} /> {busy === 'neon-backup' ? 'Backing Up...' : 'Sync / Backup Now'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Sync Action Buttons + Progress */}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <button type="button" className="btn btn-sm btn-primary" disabled={busy === 'sync-now' || busy === 'pull-cloud' || busy === 'push-cloud'} onClick={handleSyncNow}>
+            <RefreshCw size={14} className={busy === 'sync-now' ? 'spin' : ''} /> {busy === 'sync-now' ? 'Syncing...' : 'Manual Sync Now'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-secondary"
+            disabled={busy === 'sync-now' || busy === 'pull-cloud' || busy === 'push-cloud'}
+            onClick={() => setConfirmOp({
+              type: 'push',
+              title: 'Push Local → Neon PostgreSQL?',
+              message: 'This will push all pending local records to Neon PostgreSQL while preserving existing cloud records and preventing duplicates. Proceed?'
+            })}
+          >
+            <RefreshCw size={14} className={busy === 'push-cloud' ? 'spin' : ''} /> {busy === 'push-cloud' ? 'Pushing...' : 'Push Local → Neon'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-secondary"
+            disabled={busy === 'sync-now' || busy === 'pull-cloud' || busy === 'push-cloud'}
+            onClick={() => setConfirmOp({
+              type: 'pull',
+              title: 'Pull Neon → Local PostgreSQL?',
+              message: 'This will align schemas, import missing/updated records from Neon inside a transaction, and preserve any newer unsynced local edits. Proceed?'
+            })}
+          >
+            <RefreshCw size={14} className={busy === 'pull-cloud' ? 'spin' : ''} /> {busy === 'pull-cloud' ? 'Pulling...' : 'Pull Neon → Local'}
+          </button>
+        </div>
+
+        {(busy === 'sync-now' || busy === 'pull-cloud' || busy === 'push-cloud' || busy === 'neon-backup') && (
+          <div style={{ marginTop: 10 }}>
+            <div style={{ fontSize: 11.5, fontWeight: 600, color: '#0284c7', marginBottom: 4 }}>
+              Synchronizing database records &amp; verifying integrity...
+            </div>
+            <div style={{ width: '100%', height: 6, background: '#e2e8f0', borderRadius: 3, overflow: 'hidden' }}>
+              <div style={{ width: '75%', height: '100%', background: 'linear-gradient(90deg, #0284c7, #38bdf8)', transition: 'width 0.3s' }} />
+            </div>
+          </div>
+        )}
+
+        {sync.lastError && <p style={{ margin: '8px 0 0', fontSize: 12, color: '#dc2626' }}>Last Sync Error: {sync.lastError}</p>}
+
+        {effectiveReport && (
+          <div style={{ marginTop: 10, background: '#fff', padding: 10, borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 11.5 }}>
+            <div style={{ fontWeight: 700, marginBottom: 4 }}>
+              Last Sync Report ({effectiveReport.direction === 'pull_neon_to_local' ? 'Pull Neon → Local' : 'Push Local → Neon'}) — {new Date(effectiveReport.at).toLocaleTimeString()}
+            </div>
+            <div>
+              Processed: <strong>{effectiveReport.pulledCount ?? effectiveReport.pushedCount ?? 0}</strong> record(s)
+              {' • '}Conflicts Preserved: <strong>{effectiveReport.conflicts?.length || 0}</strong>
+              {effectiveReport.skippedLocalNewer ? ` (Kept Local Newer: ${effectiveReport.skippedLocalNewer})` : ''}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 2. Local vs Neon PostgreSQL & Backup */}
@@ -468,7 +691,7 @@ export default function DeveloperDesktopPanel() {
                 </div>
               )}
 
-              {updateInfo?.state === 'downloaded' && (
+              {(updateInfo?.state === 'downloaded' || updateInfo?.state === 'installing') && (
                 <div style={{
                   marginTop: 8,
                   padding: '10px 12px',
@@ -478,18 +701,35 @@ export default function DeveloperDesktopPanel() {
                   color: '#15803d'
                 }}>
                   <div style={{ fontWeight: 700, fontSize: 13 }}>
-                    Update Ready to Install — Version v{updateInfo.version}
+                    {updateInfo?.state === 'installing' || isInstallingUpdate
+                      ? `Installing Update — Version v${updateInfo.version}...`
+                      : `Update Ready to Install — Version v${updateInfo.version}`}
                   </div>
                   <div style={{ fontSize: 11, marginTop: 2 }}>
-                    Download verified. Click Install Update to close the app, approve Windows UAC, install v{updateInfo.version}, and restart automatically.
+                    {updateInfo?.state === 'installing' || isInstallingUpdate
+                      ? (updateInfo?.step || 'Closing backend & launching installer. Approve Windows UAC if prompted...')
+                      : `Download verified. Click Install Update to close the app, approve Windows UAC, install v${updateInfo.version}, and restart automatically.`}
                   </div>
+                  {(updateInfo?.state === 'installing' || isInstallingUpdate) && (
+                    <div style={{ marginTop: 8 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 3 }}>
+                        <span>Installation progress</span>
+                        <strong>{updateInfo?.percent ?? 15}%</strong>
+                      </div>
+                      <div style={{ width: '100%', height: 7, background: '#dcfce7', borderRadius: 4, overflow: 'hidden' }}>
+                        <div style={{ width: `${updateInfo?.percent ?? 15}%`, height: '100%', background: '#16a34a', transition: 'width 0.3s' }} />
+                      </div>
+                    </div>
+                  )}
                   <div style={{ marginTop: 8 }}>
                     <button
                       type="button"
-                      className="btn btn-sm btn-update-install-glow"
-                      onClick={() => window.electronAPI.installUpdate()}
+                      className={`btn btn-sm ${isInstallingUpdate ? 'btn-secondary' : 'btn-update-install-glow'}`}
+                      disabled={isInstallingUpdate || updateInfo?.state === 'installing'}
+                      onClick={handleInstallAndRestart}
                     >
-                      <RefreshCw size={14} /> Install Update (v{updateInfo.version})
+                      <RefreshCw size={14} className={isInstallingUpdate || updateInfo?.state === 'installing' ? 'spin' : ''} />{' '}
+                      {isInstallingUpdate || updateInfo?.state === 'installing' ? 'Installing...' : `Install Update (v${updateInfo.version})`}
                     </button>
                   </div>
                 </div>

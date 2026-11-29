@@ -3,6 +3,8 @@ const router = express.Router();
 const pool = require('../db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
 
+const BUSINESS_TZ = process.env.BUSINESS_TIMEZONE || 'Asia/Karachi';
+
 // GET transactions with date filter
 router.get('/', authenticateToken, async (req, res) => {
   try {
@@ -12,17 +14,18 @@ router.get('/', authenticateToken, async (req, res) => {
              (SELECT string_agg(qty || 'x ' || item_name, ', ') FROM order_items WHERE order_id = o.id) as items
       FROM transactions t
       JOIN orders o ON t.order_id = o.id
-      WHERE 1=1
+      WHERE COALESCE(t.is_deleted, false) = false
+        AND COALESCE(o.is_deleted, false) = false
     `;
     const params = [];
 
     if (from) {
-      params.push(from);
-      query += ` AND t.created_at >= $${params.length}::date`;
+      params.push(from, BUSINESS_TZ);
+      query += ` AND (t.created_at AT TIME ZONE $${params.length})::date >= $${params.length - 1}::date`;
     }
     if (to) {
-      params.push(to);
-      query += ` AND t.created_at < ($${params.length}::date + INTERVAL '1 day')`;
+      params.push(to, BUSINESS_TZ);
+      query += ` AND (t.created_at AT TIME ZONE $${params.length})::date <= $${params.length - 1}::date`;
     }
 
     query += ' ORDER BY t.created_at DESC';
@@ -38,16 +41,16 @@ router.get('/', authenticateToken, async (req, res) => {
 router.get('/summary', authenticateToken, async (req, res) => {
   try {
     const { from, to } = req.query;
-    let whereClause = 'WHERE 1=1';
+    let whereClause = 'WHERE COALESCE(is_deleted, false) = false';
     const params = [];
 
     if (from) {
-      params.push(from);
-      whereClause += ` AND created_at >= $${params.length}::date`;
+      params.push(from, BUSINESS_TZ);
+      whereClause += ` AND (created_at AT TIME ZONE $${params.length})::date >= $${params.length - 1}::date`;
     }
     if (to) {
-      params.push(to);
-      whereClause += ` AND created_at < ($${params.length}::date + INTERVAL '1 day')`;
+      params.push(to, BUSINESS_TZ);
+      whereClause += ` AND (created_at AT TIME ZONE $${params.length})::date <= $${params.length - 1}::date`;
     }
 
     const result = await pool.query(

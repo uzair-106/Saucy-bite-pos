@@ -277,8 +277,11 @@ router.get('/history', async (req, res) => {
 // ADD daily stock (increment quantity and record history)
 router.post('/add-daily', async (req, res) => {
   const { stock_id, quantity, price_per_unit, total_price } = req.body;
-  if (!stock_id || !quantity || !price_per_unit || !total_price) {
-    return res.status(400).json({ error: 'Missing required fields' });
+  const qtyNum = parseFloat(quantity);
+  const ppuNum = parseFloat(price_per_unit);
+  const totalNum = parseFloat(total_price);
+  if (!stock_id || isNaN(qtyNum) || qtyNum <= 0 || isNaN(ppuNum) || ppuNum < 0 || isNaN(totalNum) || totalNum < 0) {
+    return res.status(400).json({ error: 'Valid stock_id, positive quantity, and non-negative prices are required' });
   }
 
   const client = await pool.connect();

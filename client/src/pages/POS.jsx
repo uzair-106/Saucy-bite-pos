@@ -544,6 +544,18 @@ export default function POS() {
 
   useEffect(() => {
     fetchTableData();
+    const syncImgSetting = () => {
+      try {
+        const saved = localStorage.getItem('show_menu_images');
+        if (saved) setShowMenuImages(JSON.parse(saved).enabled !== false);
+      } catch {}
+    };
+    window.addEventListener('menu_images_settings_updated', syncImgSetting);
+    window.addEventListener('app_global_refresh', fetchTableData);
+    return () => {
+      window.removeEventListener('menu_images_settings_updated', syncImgSetting);
+      window.removeEventListener('app_global_refresh', fetchTableData);
+    };
   }, [fetchTableData]);
 
   const saveTables = async (newTables) => {
@@ -1853,9 +1865,8 @@ export default function POS() {
                             src={resolveProductImage(item.image_url)}
                             alt={item.name}
                             onError={e => {
-                              e.currentTarget.closest('.product-card')?.classList.remove('product-card--with-img');
-                              e.currentTarget.closest('.product-card')?.classList.add('product-card--no-img');
-                              e.currentTarget.remove();
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='90' viewBox='0 0 120 90'><rect width='120' height='90' fill='%23f1f5f9'/><text x='50%' y='52%' dominant-baseline='middle' text-anchor='middle' fill='%2394a3b8' font-family='sans-serif' font-size='11'>No Image</text></svg>";
                             }}
                           />
                         )}

@@ -4,6 +4,26 @@ const pool = require('../db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
 
 router.use(authenticateToken);
+router.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 400) {
+        try { require('../services/syncService').notifyDataMutation('expenses'); } catch (_) {}
+      }
+    });
+  }
+  next();
+});
+
+const BUSINESS_TZ = process.env.BUSINESS_TIMEZONE || 'Asia/Karachi';
+function getBusinessDateStr(date = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: BUSINESS_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(date);
+}
 
 // Helper to fetch expenses settings
 async function getExpensesSettings() {
@@ -26,35 +46,35 @@ router.get('/', async (req, res) => {
 
     let startDate, endDate;
     const now = new Date();
+    const todayBizStr = getBusinessDateStr(now);
 
     if (preset === 'today') {
-      const todayStr = now.toISOString().slice(0, 10);
-      startDate = todayStr;
-      endDate = todayStr;
+      startDate = todayBizStr;
+      endDate = todayBizStr;
     } else if (preset === 'yesterday') {
       const y = new Date(now);
       y.setDate(y.getDate() - 1);
-      const yStr = y.toISOString().slice(0, 10);
+      const yStr = getBusinessDateStr(y);
       startDate = yStr;
       endDate = yStr;
     } else if (preset === 'this_week') {
       const curr = new Date(now);
       const first = curr.getDate() - curr.getDay(); // First day is Sunday
       const firstDay = new Date(curr.setDate(first));
-      startDate = firstDay.toISOString().slice(0, 10);
-      endDate = now.toISOString().slice(0, 10);
+      startDate = getBusinessDateStr(firstDay);
+      endDate = todayBizStr;
     } else if (preset === 'this_month') {
-      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-      startDate = firstDay.toISOString().slice(0, 10);
-      endDate = now.toISOString().slice(0, 10);
+      const [yr, mo] = todayBizStr.split('-');
+      startDate = `${yr}-${mo}-01`;
+      endDate = todayBizStr;
     } else if (from && to) {
       startDate = from;
       endDate = to;
     } else {
       // Default: this month
-      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-      startDate = firstDay.toISOString().slice(0, 10);
-      endDate = now.toISOString().slice(0, 10);
+      const [yr, mo] = todayBizStr.split('-');
+      startDate = `${yr}-${mo}-01`;
+      endDate = todayBizStr;
     }
 
     // Build conditions for expenses query
@@ -187,9 +207,10 @@ router.get('/', async (req, res) => {
       (settings.enable_manual_production_cost ? categoryTotals.ManualProductionCost : 0) + 
       (settings.enable_auto_production_cost ? categoryTotals.AutoProductionCost : 0);
 
-    // Fuel Specific Summary (Today vs Monthly)
-    const todayStr = now.toISOString().slice(0, 10);
-    const monthStartStr = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+    // Fuel Specific Summary (Today vs Monthly in business timezone)
+    const todayStr = getBusinessDateStr(now);
+    const [bYr, bMo] = todayStr.split('-');
+    const monthStartStr = `${bYr}-${bMo}-01`;
 
     const fuelStats = await pool.query(`
       SELECT 
@@ -254,7 +275,7 @@ router.post('/', async (req, res) => {
     return res.status(400).json({ error: `Invalid category. Must be one of: ${validCategories.join(', ')}` });
   }
 
-  const finalDate = expense_date || new Date().toISOString().slice(0, 10);
+  const finalDate = expense_date || getBusinessDateStr();
   const finalAmount = parseFloat(amount);
   const finalQty = quantity ? parseFloat(quantity) : (category === 'Cylinder' ? 1 : 1);
   const finalName = expense_name && expense_name.trim() 

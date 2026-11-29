@@ -184,6 +184,9 @@ router.post('/:key', authenticateToken, (req, res, next) => {
        DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
       [key, JSON.stringify(value)]
     );
+    if (!['desktop_sync_config', 'desktop_db_config'].includes(key)) {
+      try { require('../services/syncService').notifyDataMutation('system_settings'); } catch (_) {}
+    }
     res.json({ success: true, key, value });
   } catch (err) {
     console.error('Error saving setting:', err);

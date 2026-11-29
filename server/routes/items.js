@@ -22,7 +22,7 @@ router.get('/', authenticateToken, async (req, res) => {
       SELECT i.*, c.name as category_name 
       FROM items i
       LEFT JOIN categories c ON i.category_id = c.id
-      WHERE 1=1
+      WHERE COALESCE(i.is_deleted, false) = false
     `;
     const params = [];
 

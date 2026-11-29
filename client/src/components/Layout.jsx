@@ -2,7 +2,9 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useState, useEffect, useRef } from 'react'
 import { ShiftCloseModal, DailyCloseModal } from './ClosingModals'
 import { useAuth } from '../contexts/AuthContext'
+import { usePOS } from '../contexts/POSContext'
 import axios from '../api'
+import toast from 'react-hot-toast'
 import { playNotificationChime } from '../utils/audio'
 import {
   BRAND_NAME,
@@ -40,7 +42,8 @@ import {
   DollarSign,
   BookOpen,
   UtensilsCrossed,
-  Wallet
+  Wallet,
+  RefreshCw
 } from 'lucide-react'
 
 const navGroups = [
@@ -81,7 +84,9 @@ const navGroups = [
 
 export default function Layout() {
   const { user, logout } = useAuth()
+  const { loadData } = usePOS()
   const navigate = useNavigate()
+  const [isGlobalRefreshing, setIsGlobalRefreshing] = useState(false)
   const [alerts, setAlerts] = useState([])
   const [delayedAlerts, setDelayedAlerts] = useState([])
   const [toastAlerts, setToastAlerts] = useState([])
@@ -155,9 +160,28 @@ export default function Layout() {
     fetchLiveCount()
     const timer = setInterval(fetchLiveCount, 15000)
     window.addEventListener('order_placed', fetchLiveCount)
+
+    let es = null
+    try {
+      const base = (typeof window !== 'undefined' && window.electronAPI?.backendUrl) || import.meta.env.VITE_API_URL || ''
+      if (base || window.location.protocol !== 'file:') {
+        es = new EventSource(`${base}/api/sync/events`)
+        es.addEventListener('sync-pulled', (ev) => {
+          fetchLiveCount()
+          try {
+            const data = JSON.parse(ev.data || '{}')
+            if (Array.isArray(data.tables) && (data.tables.includes('orders') || data.tables.includes('transactions'))) {
+              window.dispatchEvent(new CustomEvent('app_global_refresh'))
+            }
+          } catch (_) {}
+        })
+      }
+    } catch (_) {}
+
     return () => {
       clearInterval(timer)
       window.removeEventListener('order_placed', fetchLiveCount)
+      if (es) es.close()
     }
   }, [])
 
@@ -706,7 +730,35 @@ export default function Layout() {
               })()}
             </div>
             
-            {/* <button className="icon-btn" title="Full screen"><Maximize size={20} strokeWidth={2} /></button> */}
+            {/* Global Refresh & Sync Button */}
+            <button
+              type="button"
+              className="icon-btn"
+              title="Refresh & Sync All Data"
+              disabled={isGlobalRefreshing}
+              onClick={async () => {
+                if (isGlobalRefreshing) return;
+                setIsGlobalRefreshing(true);
+                try {
+                  if (window.electronAPI?.isElectron && navigator.onLine) {
+                    await axios.post('/api/desktop/sync').catch(() => {});
+                  }
+                  await Promise.allSettled([
+                    loadData(true),
+                    fetchLiveCount()
+                  ]);
+                  window.dispatchEvent(new CustomEvent('app_global_refresh'));
+                  toast.success('Application data refreshed & synchronized!', { id: 'global-refresh' });
+                } catch (err) {
+                  toast.error('Refresh failed: ' + (err?.message || 'Unknown error'), { id: 'global-refresh' });
+                } finally {
+                  setIsGlobalRefreshing(false);
+                }
+              }}
+              style={{ marginRight: 6 }}
+            >
+              <RefreshCw size={18} strokeWidth={2.2} className={isGlobalRefreshing ? 'spin' : ''} />
+            </button>
             <div className="profile-wrapper" style={{ position: 'relative' }}>
               <button
                 className={`user-avatar-btn ${isProfileOpen ? 'active' : ''}`}
@@ -748,6 +800,33 @@ export default function Layout() {
                     <button className="dropdown-item" onClick={() => { navigate('/settings'); setIsProfileOpen(false); }}>
                       <Settings size={16} />
                       <span>My Account</span>
+                    </button>
+                    <button
+                      className="dropdown-item"
+                      disabled={isGlobalRefreshing}
+                      onClick={async () => {
+                        setIsProfileOpen(false);
+                        if (isGlobalRefreshing) return;
+                        setIsGlobalRefreshing(true);
+                        try {
+                          if (window.electronAPI?.isElectron && navigator.onLine) {
+                            await axios.post('/api/desktop/sync').catch(() => {});
+                          }
+                          await Promise.allSettled([
+                            loadData(true),
+                            fetchLiveCount()
+                          ]);
+                          window.dispatchEvent(new CustomEvent('app_global_refresh'));
+                          toast.success('Application data refreshed & synchronized!', { id: 'global-refresh' });
+                        } catch (err) {
+                          toast.error('Refresh failed: ' + (err?.message || 'Unknown error'), { id: 'global-refresh' });
+                        } finally {
+                          setIsGlobalRefreshing(false);
+                        }
+                      }}
+                    >
+                      <RefreshCw size={16} className={isGlobalRefreshing ? 'spin' : ''} />
+                      <span>{isGlobalRefreshing ? 'Refreshing...' : 'Refresh & Sync Data'}</span>
                     </button>
                     <button className="dropdown-item" onClick={() => { navigate('/help-support'); setIsProfileOpen(false); }}>
                       <HelpCircle size={16} />

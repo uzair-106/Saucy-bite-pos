@@ -3,6 +3,8 @@ const router = express.Router();
 const pool = require('../db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
 
+const BUSINESS_TZ = process.env.BUSINESS_TIMEZONE || 'Asia/Karachi';
+
 // GET Sales Item Report
 router.get('/sales-items', authenticateToken, isAdmin, async (req, res) => {
   const { from, to } = req.query;
@@ -18,8 +20,9 @@ router.get('/sales-items', authenticateToken, isAdmin, async (req, res) => {
         JOIN orders o ON oi.order_id = o.id
         LEFT JOIN order_item_usage oiu ON oi.id = oiu.order_item_id
         WHERE o.status = 'Completed'
-          AND DATE(o.created_at) >= $1 
-          AND DATE(o.created_at) <= $2
+          AND COALESCE(o.is_deleted, false) = false
+          AND (o.created_at AT TIME ZONE $3)::date >= $1::date 
+          AND (o.created_at AT TIME ZONE $3)::date <= $2::date
         GROUP BY oi.item_id
       ),
       item_stats AS (
@@ -38,8 +41,9 @@ router.get('/sales-items', authenticateToken, isAdmin, async (req, res) => {
         LEFT JOIN items i ON oi.item_id = i.id
         LEFT JOIN categories c ON i.category_id = c.id
         WHERE o.status = 'Completed'
-          AND DATE(o.created_at) >= $1 
-          AND DATE(o.created_at) <= $2
+          AND COALESCE(o.is_deleted, false) = false
+          AND (o.created_at AT TIME ZONE $3)::date >= $1::date 
+          AND (o.created_at AT TIME ZONE $3)::date <= $2::date
         GROUP BY c.name, oi.item_name, oi.item_id
       )
       SELECT 
@@ -56,7 +60,7 @@ router.get('/sales-items', authenticateToken, isAdmin, async (req, res) => {
       ORDER BY s.category_name, s.item_name;
     `;
     
-    const result = await pool.query(query, [from, to]);
+    const result = await pool.query(query, [from, to, BUSINESS_TZ]);
     res.json(result.rows);
   } catch (err) {
     console.error('❌ Sales item report failed:', err);

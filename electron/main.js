@@ -323,9 +323,11 @@ function setupUpdater() {
         }),
         'utf8'
       );
-      sendStatus({ state: 'installing', version: downloadedUpdateVersion });
+      sendStatus({ state: 'installing', version: downloadedUpdateVersion, percent: 25, step: 'Stopping local backend & database connections...' });
       await stopLocalBackend();
+      sendStatus({ state: 'installing', version: downloadedUpdateVersion, percent: 65, step: 'Releasing application locks...' });
       app.releaseSingleInstanceLock();
+      sendStatus({ state: 'installing', version: downloadedUpdateVersion, percent: 90, step: 'Launching installer & restarting...' });
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.removeAllListeners('close');
         mainWindow.close();

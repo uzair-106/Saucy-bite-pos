@@ -1,6 +1,8 @@
 const { Pool } = require('pg');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const os = require('os');
 require('dotenv').config();
 
 const cleanUrl = (url) =>
@@ -10,12 +12,43 @@ const isLocalUrl = (url) => /localhost|127\.0\.0\.1/i.test(url || '');
 
 const dbMode = (process.env.DB_MODE || (process.env.ELECTRON_DESKTOP === 'true' ? 'local' : 'cloud')).toLowerCase();
 
+function getConfigSecretKey() {
+  const seed = `${os.hostname()}:${os.userInfo().username}:${process.env.JWT_SECRET || 'saucy-bite-local-key'}`;
+  return crypto.createHash('sha256').update(seed).digest();
+}
+
+function encryptText(plain) {
+  if (!plain) return '';
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getConfigSecretKey(), iv);
+  const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
+}
+
+function decryptText(val) {
+  if (!val || typeof val !== 'string') return '';
+  if (!val.startsWith('enc:v1:')) return val; // Backward-compatible with legacy plaintext
+  try {
+    const [, , ivHex, tagHex, dataHex] = val.split(':');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getConfigSecretKey(), Buffer.from(ivHex, 'hex'));
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    return Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]).toString('utf8');
+  } catch (_) {
+    return '';
+  }
+}
+
 // Load optional runtime override config (saved from Settings -> Developer tab)
 const runtimeCfgPath = path.join(process.env.USER_DATA_PATH || __dirname, 'desktop-db-config.json');
 function readRuntimeDbCfg() {
   try {
     if (fs.existsSync(runtimeCfgPath)) {
-      return JSON.parse(fs.readFileSync(runtimeCfgPath, 'utf8'));
+      const parsed = JSON.parse(fs.readFileSync(runtimeCfgPath, 'utf8'));
+      return {
+        localUrl: decryptText(parsed.localUrl || ''),
+        neonUrl: decryptText(parsed.neonUrl || '')
+      };
     }
   } catch (_) {}
   return {};
@@ -76,7 +109,10 @@ function updateRuntimeDbConfig({ localUrl, neonUrl }) {
   fs.mkdirSync(path.dirname(runtimeCfgPath), { recursive: true });
   fs.writeFileSync(
     runtimeCfgPath,
-    JSON.stringify({ localUrl: localConnectionString, neonUrl: neonConnectionString }, null, 2),
+    JSON.stringify({
+      localUrl: encryptText(localConnectionString),
+      neonUrl: encryptText(neonConnectionString)
+    }, null, 2),
     'utf8'
   );
   return getDbConfigInfo();

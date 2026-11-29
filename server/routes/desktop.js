@@ -29,16 +29,11 @@ function getBackupDir() {
 router.get('/status', async (req, res) => {
   await syncService.init();
   const dbInfo = pool.getDbConfigInfo();
-  const [localStatus, cloudStatus] = await Promise.all([
+  const [localStatus, cloudStatus, metrics] = await Promise.all([
     pool.testDbConnection('local'),
-    pool.testDbConnection('cloud')
+    pool.testDbConnection('cloud'),
+    syncService.getSyncMetrics()
   ]);
-
-  let pendingQueue = 0;
-  try {
-    const qRes = await pool.query('SELECT COUNT(*)::int AS cnt FROM sync_queue');
-    pendingQueue = qRes.rows[0]?.cnt || 0;
-  } catch (_) {}
 
   res.json({
     isElectronDesktop: process.env.ELECTRON_DESKTOP === 'true',
@@ -49,7 +44,9 @@ router.get('/status', async (req, res) => {
     },
     sync: {
       ...syncService.getStatus(),
-      pendingQueue
+      pendingQueue: metrics.pendingSyncCount,
+      pendingSyncCount: metrics.pendingSyncCount,
+      failedQueueCount: metrics.failedQueueCount
     }
   });
 });
@@ -69,11 +66,13 @@ router.post('/db-config', async (req, res) => {
   res.json({ success: true, db: updated });
 });
 
-// POST update sync schedule / onlineSync / pause toggle
+// POST update sync schedule / appMode / neonBackupEnabled / onlineSync / pause toggle
 router.post('/sync-config', async (req, res) => {
   await syncService.init();
-  const { schedule, paused, onlineSync } = req.body;
+  const { schedule, paused, onlineSync, appMode, neonBackupEnabled } = req.body;
   const updated = await syncService.updateConfig({
+    ...(appMode !== undefined ? { appMode } : {}),
+    ...(neonBackupEnabled !== undefined ? { neonBackupEnabled: Boolean(neonBackupEnabled) } : {}),
     ...(schedule !== undefined ? { schedule } : {}),
     ...(onlineSync !== undefined ? { onlineSync: Boolean(onlineSync) } : {}),
     ...(paused !== undefined ? { paused: Boolean(paused) } : {})
@@ -81,10 +80,18 @@ router.post('/sync-config', async (req, res) => {
   res.json({ success: true, config: updated });
 });
 
-// POST trigger immediate manual sync (Local -> Neon)
+// POST trigger immediate manual sync (Local <-> Neon)
 router.post('/sync-now', async (req, res) => {
   await syncService.init();
   const result = await syncService.runSync({ reason: 'manual' });
+  res.json(result);
+});
+
+// POST push Local -> Neon PostgreSQL
+router.post('/push-to-cloud', async (req, res) => {
+  await syncService.init();
+  const forceAll = Boolean(req.body?.forceAll);
+  const result = await syncService.pushToCloud({ forceAll });
   res.json(result);
 });
 
@@ -92,6 +99,13 @@ router.post('/sync-now', async (req, res) => {
 router.post('/pull-from-cloud', async (req, res) => {
   await syncService.init();
   const result = await syncService.pullFromCloud({ onlyIfUsersEmpty: false });
+  res.json(result);
+});
+
+// POST manual Neon Cloud Backup (used in Desktop-Only mode)
+router.post('/neon-backup', async (req, res) => {
+  await syncService.init();
+  const result = await syncService.runNeonBackup({ reason: 'manual', maxRetries: 2 });
   res.json(result);
 });
 

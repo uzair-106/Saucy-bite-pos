@@ -37,6 +37,14 @@ export default function Inventory() {
   const { user } = useAuth()
   const isAdminOrDev = ['admin', 'developer'].includes((user?.role || '').toLowerCase())
   const [operatorItemPerms, setOperatorItemPerms] = useState({ allow_edit: false, allow_delete: false })
+  const [showMenuImages, setShowMenuImages] = useState(() => {
+    try {
+      const saved = localStorage.getItem('show_menu_images')
+      return saved ? JSON.parse(saved).enabled !== false : true
+    } catch {
+      return true
+    }
+  })
 
   useEffect(() => {
     axios.get('/api/settings/operator_item_permissions')
@@ -49,6 +57,30 @@ export default function Inventory() {
         }
       })
       .catch(() => {})
+
+    const fetchImgSetting = () => {
+      axios.get('/api/settings/show_menu_images')
+        .then(res => {
+          if (res.data?.value && typeof res.data.value.enabled === 'boolean') {
+            setShowMenuImages(res.data.value.enabled)
+            localStorage.setItem('show_menu_images', JSON.stringify(res.data.value))
+          }
+        })
+        .catch(() => {})
+    }
+    fetchImgSetting()
+    const syncImgFromStorage = () => {
+      try {
+        const saved = localStorage.getItem('show_menu_images')
+        if (saved) setShowMenuImages(JSON.parse(saved).enabled !== false)
+      } catch {}
+    }
+    window.addEventListener('menu_images_settings_updated', syncImgFromStorage)
+    window.addEventListener('app_global_refresh', fetchImgSetting)
+    return () => {
+      window.removeEventListener('menu_images_settings_updated', syncImgFromStorage)
+      window.removeEventListener('app_global_refresh', fetchImgSetting)
+    }
   }, [])
 
   const canEditItem = isAdminOrDev || operatorItemPerms.allow_edit
@@ -265,7 +297,7 @@ export default function Inventory() {
             <thead>
               <tr>
                 <th>#</th>
-                <th>Image</th>
+                {showMenuImages && <th>Image</th>}
                 <th>Item Name</th>
                 <th>Category</th>
                 <th>Sizes & Prices</th>
@@ -277,7 +309,7 @@ export default function Inventory() {
               {loading
                 ? Array.from({ length: 6 }).map((_, i) => (
                     <tr key={i}>
-                      {Array.from({ length: showActionsCol ? 7 : 6 }).map((__, j) => (
+                      {Array.from({ length: (showMenuImages ? 5 : 4) + (showActionsCol ? 2 : 1) }).map((__, j) => (
                         <td key={j}><div className="skeleton" style={{ height: 18, width: '80%', borderRadius: 4 }} /></td>
                       ))}
                     </tr>
@@ -285,20 +317,25 @@ export default function Inventory() {
                 : filteredItems.map((item, index) => (
                     <tr key={item.id}>
                       <td style={{ color: 'var(--text-muted)', fontWeight: 600 }}>{index + 1}</td>
-                      <td>
-                        {item.image_url ? (
-                          <img
-                            src={resolveProductImage(item.image_url)}
-                            alt={item.name}
-                            className="item-img"
-                            onError={e => { e.target.style.display = 'none' }}
-                          />
-                        ) : (
-                          <div style={{ width: 44, height: 44, borderRadius: 10, background: 'var(--surface-2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: 'var(--text-muted)', fontWeight: 600 }}>
-                            No Img
-                          </div>
-                        )}
-                      </td>
+                      {showMenuImages && (
+                        <td>
+                          {item.image_url ? (
+                            <img
+                              src={resolveProductImage(item.image_url)}
+                              alt={item.name}
+                              className="item-img"
+                              onError={e => {
+                                e.currentTarget.onerror = null
+                                e.currentTarget.src = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 44 44'><rect width='44' height='44' rx='8' fill='%23f1f5f9'/><text x='50%' y='54%' dominant-baseline='middle' text-anchor='middle' fill='%2394a3b8' font-family='sans-serif' font-size='9'>No Img</text></svg>"
+                              }}
+                            />
+                          ) : (
+                            <div style={{ width: 44, height: 44, borderRadius: 10, background: 'var(--surface-2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: 'var(--text-muted)', fontWeight: 600 }}>
+                              No Img
+                            </div>
+                          )}
+                        </td>
+                      )}
                       <td style={{ fontWeight: 600 }}>{item.name}</td>
                       <td>
                         <span className="badge badge-info">{item.category_name || '—'}</span>
