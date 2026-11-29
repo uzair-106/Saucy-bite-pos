@@ -48,6 +48,36 @@ async function ensureAlignedSchema(targetPool, label = 'DB') {
     `);
     await client.query('ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()');
 
+    // Local Network Mobile Access tables (Desktop Only LAN pairing & devices)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS mobile_pairing_tokens (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        token_hash TEXT UNIQUE NOT NULL,
+        created_by INTEGER,
+        expires_at TIMESTAMPTZ NOT NULL,
+        revoked BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS mobile_devices (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        device_name VARCHAR(120) NOT NULL,
+        device_type VARCHAR(60) DEFAULT 'Mobile Browser',
+        device_secret_hash TEXT NOT NULL,
+        assigned_user_id INTEGER,
+        assigned_username VARCHAR(100),
+        assigned_role VARCHAR(50),
+        ip_address VARCHAR(64),
+        printer_config JSONB DEFAULT '{}'::jsonb,
+        status VARCHAR(30) DEFAULT 'paired',
+        is_connected BOOLEAN DEFAULT FALSE,
+        last_active_at TIMESTAMPTZ DEFAULT NOW(),
+        paired_at TIMESTAMPTZ DEFAULT NOW(),
+        revoked_at TIMESTAMPTZ
+      )
+    `);
+
     // Per-size recipes & stock deduction flags
     await client.query('ALTER TABLE items ADD COLUMN IF NOT EXISTS deduct_stock BOOLEAN DEFAULT true');
     await client.query('ALTER TABLE recipes ADD COLUMN IF NOT EXISTS size_label VARCHAR(50)');

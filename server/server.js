@@ -32,6 +32,11 @@ const ALLOWED_ORIGINS = [
   'http://localhost:3000',
   /^http:\/\/localhost:\d+$/,
   /^http:\/\/127\.0\.0\.1:\d+$/,
+  // Allow local Wi-Fi / LAN & mDNS origins for Desktop-Only Mobile Access
+  /^http:\/\/192\.168\.\d+\.\d+(:\d+)?$/,
+  /^http:\/\/10\.\d+\.\d+\.\d+(:\d+)?$/,
+  /^http:\/\/172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+(:\d+)?$/,
+  /^http:\/\/[a-zA-Z0-9-]+\.local(:\d+)?$/,
   // Vercel deployments
   'https://ddnjj.vercel.app',
   'https://1-mu-pink.vercel.app',
@@ -53,7 +58,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Device-Id', 'X-Device-Token'],
 }));
 
 // Handle preflight for all routes
@@ -80,6 +85,7 @@ app.use('/api/khata', require('./routes/khata'));
 app.use('/api/production-cost', require('./routes/productionCost'));
 app.use('/api/saved-orders', require('./routes/savedOrders'));
 app.use('/api/desktop', require('./routes/desktop'));
+app.use('/api/mobile-access', require('./routes/mobileAccess'));
 
 // Dedicated local images route for Desktop-Only Local Mode
 app.use('/api/local-images', (req, res, next) => {
@@ -136,14 +142,30 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', time: new Date().toISOString() });
 });
 
+// Serve built React frontend over LAN when running as Desktop Local Network Server
+const path = require('path');
+const fs = require('fs');
+const clientDistDir = path.join(__dirname, '..', 'client', 'dist');
+if (process.env.ELECTRON_DESKTOP === 'true' && fs.existsSync(clientDistDir)) {
+  app.use(express.static(clientDistDir));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api/')) return next();
+    return res.sendFile(path.join(clientDistDir, 'index.html'));
+  });
+}
+
 // Error handling middleware
 app.use((err, req, res, next) => {
   console.error(err.stack);
   res.status(500).json({ error: 'Internal Server Error' });
 });
 
-app.listen(PORT, () => {
-  console.log(`🍕 Pizza Shop Server running on http://localhost:${PORT}`);
+const listenHost = process.env.ELECTRON_DESKTOP === 'true' ? '0.0.0.0' : undefined;
+app.listen(PORT, listenHost, () => {
+  console.log(`🍕 Pizza Shop Server running on http://${listenHost || 'localhost'}:${PORT}`);
+  if (process.env.ELECTRON_DESKTOP === 'true') {
+    try { require('./utils/lanDiscovery').startMdnsResponder(); } catch (_) {}
+  }
   require('./services/syncService').init().catch((err) => {
     console.warn('SyncService startup init warning:', err.message);
   });

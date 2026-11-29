@@ -4,12 +4,16 @@ const crypto = require('crypto');
 const pool = require('../db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
 
-// Trigger near-instant background push when Online Sync Mode is active
+// Trigger near-instant background push + immediate local SSE broadcast (for Desktop <-> Mobile LAN sync)
 router.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     res.on('finish', () => {
       if (res.statusCode >= 200 && res.statusCode < 400) {
-        try { require('../services/syncService').notifyDataMutation('orders'); } catch (_) {}
+        try {
+          const syncService = require('../services/syncService');
+          syncService.notifyDataMutation('orders');
+          syncService.emit('sync-pulled', { pulled: 1, tables: ['orders', 'transactions'], source: 'local-lan' });
+        } catch (_) {}
       }
     });
   }
