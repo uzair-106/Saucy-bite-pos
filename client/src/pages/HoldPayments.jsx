@@ -68,7 +68,8 @@ export default function HoldPayments() {
     setLoading(true)
     axios.get('/api/orders', { params: { status: 'Hold', limit: 500 } })
       .then(res => {
-        setOrders(res.data)
+        const list = Array.isArray(res.data) ? res.data : (Array.isArray(res.data?.orders) ? res.data.orders : [])
+        setOrders(list)
         window.dispatchEvent(new Event('order_placed'))
       })
       .catch(err => console.error(err))
@@ -203,13 +204,14 @@ export default function HoldPayments() {
   }
 
   // Counts
-  const allCount = orders.length
-  const dineInCount = orders.filter(o => (o.order_type || '').toLowerCase() === 'dine-in').length
-  const takeawayCount = orders.filter(o => (o.order_type || '').toLowerCase() === 'takeaway').length
-  const deliveryCount = orders.filter(o => (o.order_type || '').toLowerCase() === 'delivery').length
+  const safeOrders = Array.isArray(orders) ? orders : []
+  const allCount = safeOrders.length
+  const dineInCount = safeOrders.filter(o => (o.order_type || '').toLowerCase() === 'dine-in').length
+  const takeawayCount = safeOrders.filter(o => (o.order_type || '').toLowerCase() === 'takeaway').length
+  const deliveryCount = safeOrders.filter(o => (o.order_type || '').toLowerCase() === 'delivery').length
 
   // Filtered orders for table
-  const filteredOrders = orders.filter(o => {
+  const filteredOrders = safeOrders.filter(o => {
     const term = search.trim().toLowerCase()
     const matchesSearch = !term ||
       o.id.toString().includes(term) ||
