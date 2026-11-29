@@ -94,17 +94,18 @@ export default function Reports({ isTodaySales = false }) {
     setCurrentPage(1)
   }, [from, to, search, statusFilter])
 
-  const cashRow = summary.find(r => r.payment_method === 'Cash')
-  const cardRow = summary.find(r => r.payment_method === 'Card')
-  const holdRow = summary.find(r => r.payment_method === 'Hold')
-  const cancelledRow = summary.find(r => r.payment_method === 'Cancelled')
-  const returnedRow = summary.find(r => r.payment_method === 'Returned')
+  const safeSummary = Array.isArray(summary) ? summary : []
+  const cashRow = safeSummary.find(r => r.payment_method === 'Cash')
+  const cardRow = safeSummary.find(r => r.payment_method === 'Card')
+  const holdRow = safeSummary.find(r => r.payment_method === 'Hold')
+  const cancelledRow = safeSummary.find(r => r.payment_method === 'Cancelled')
+  const returnedRow = safeSummary.find(r => r.payment_method === 'Returned')
   
-  const totalSales = summary
+  const totalSales = safeSummary
     .filter(r => r.payment_method !== 'Hold' && r.payment_method !== 'Cancelled' && r.payment_method !== 'Returned')
     .reduce((s, r) => s + parseFloat(r.total || 0), 0)
     
-  const totalCount = summary.reduce((s, r) => s + parseInt(r.count || 0), 0)
+  const totalCount = safeSummary.reduce((s, r) => s + parseInt(r.count || 0), 0)
 
   const tiles = [
     { label: 'Total Revenue', val: `${CURRENCY}${totalSales.toFixed(2)}`, icon: <TrendingUp size={22} strokeWidth={2.2} />, color: '#E31837' },
