@@ -638,7 +638,7 @@ export default function POS() {
 
   const loadHeldOrders = useCallback(() => {
     axios.get('/api/orders', { params: { status: 'Hold', limit: 50 } })
-      .then(res => setHoldOrders(res.data))
+      .then(res => setHoldOrders(Array.isArray(res.data) ? res.data : (Array.isArray(res.data?.orders) ? res.data.orders : [])))
       .catch(err => console.error('Error fetching hold orders for pos:', err))
   }, [])
 
