@@ -1,17 +1,17 @@
 import { useState, useEffect } from 'react'
 import { useAuth } from '../contexts/AuthContext'
-import { 
-  Printer, 
-  Store, 
-  Clock, 
-  MapPin, 
-  Phone, 
-  Globe, 
-  ShieldCheck, 
-  Save, 
-  RefreshCw, 
-  Check, 
-  Eye, 
+import {
+  Printer,
+  Store,
+  Clock,
+  MapPin,
+  Phone,
+  Globe,
+  ShieldCheck,
+  Save,
+  RefreshCw,
+  Check,
+  Eye,
   AlertCircle,
   FileText
 } from 'lucide-react'
@@ -33,7 +33,7 @@ export const DEFAULT_PRINT_SETTINGS = {
   opening_time: '11:00 AM - 01:00 AM',
   show_address_top: true,
   restaurant_address: 'Ahmad Town, Jaranwala Road, Khurrianwala',
-  
+
   // Bottom Section
   show_name_bottom: true,
   show_address_bottom: true,
@@ -150,12 +150,11 @@ export default function PrintSlipSettings() {
       padding: 0;
     }
     .slip-container {
-      width: 65mm;
-      max-width: 65mm;
+      width: 100%;
+      max-width: 72mm;
       box-sizing: border-box;
       margin: 0;
-      padding: 2px 2mm 10px 1mm;
-      overflow: hidden;
+      padding: 0 2mm 0 1mm;
     }
     .center {
       text-align: center;
@@ -204,7 +203,7 @@ export default function PrintSlipSettings() {
       margin: 5px 0;
     }
     .dotted {
-      border-top: 1px dotted #444;
+      border-top: 1px dashed #000;
       margin: 5px 0;
     }
     .meta-section {
@@ -234,7 +233,7 @@ export default function PrintSlipSettings() {
       padding: 3px 0;
       font-size: 11px;
       font-weight: 700;
-      border-bottom: 1px dotted #000;
+      border-bottom: 1px dashed #000;
       margin-bottom: 3px;
       text-transform: uppercase;
     }
@@ -356,10 +355,12 @@ export default function PrintSlipSettings() {
     ${settings.show_contact_number && settings.restaurant_phone ? `<p class="sub">Tel: ${settings.restaurant_phone}</p>` : ''}
     ${settings.show_additional_contact && settings.additional_contact ? `<p class="sub">Mobile: ${settings.additional_contact}</p>` : ''}
     
-    ${settings.show_company_website || settings.show_company_phone ? `
-      <div style="margin-top: 8px; padding-top: 4px; border-top: 1px dotted #000; font-size: 10px; color: #000; font-weight: 500;">
-        ${settings.show_company_website && settings.company_website ? `<div>Powered by: ${settings.company_website}</div>` : ''}
-        ${settings.show_company_phone && settings.company_phone ? `<div>Support: ${settings.company_phone}</div>` : ''}
+    ${((settings.show_company_website && settings.company_website) || (settings.show_company_phone && settings.company_phone)) ? `
+      <div style="margin-top: 8px; padding-top: 5px; border-top: 1px dashed #000; font-size: 9.5px; color: #000; font-weight: 500; white-space: nowrap;">
+        Software by ${[
+          settings.show_company_website && settings.company_website ? settings.company_website : '',
+          settings.show_company_phone && settings.company_phone ? settings.company_phone : ''
+        ].filter(Boolean).join(' / ')}
       </div>
     ` : ''}
   </div>
@@ -482,13 +483,13 @@ export default function PrintSlipSettings() {
 
       {/* Main Grid: Controls on Left, Live Preview on Right */}
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.4fr) minmax(320px, 1fr)', gap: 24, alignItems: 'start' }}>
-        
+
         {/* Controls Column */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-          
+
           {/* Printer Hardware Connection (USB vs Thermal Network Printer) */}
           <PrinterSettingsCard />
-          
+
           {/* 1. TOP SECTION CARD */}
           <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', padding: '20px 22px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, borderBottom: '1px solid #f3f4f6', paddingBottom: 12 }}>
@@ -507,10 +508,10 @@ export default function PrintSlipSettings() {
                   <div style={{ fontSize: 12, color: '#6b7280' }}>Display official restaurant logo at the very top</div>
                 </div>
                 <label className="switch" style={{ position: 'relative', display: 'inline-block', width: 44, height: 24 }}>
-                  <input 
-                    type="checkbox" 
-                    checked={settings.show_logo} 
-                    onChange={e => handleChange('show_logo', e.target.checked)} 
+                  <input
+                    type="checkbox"
+                    checked={settings.show_logo}
+                    onChange={e => handleChange('show_logo', e.target.checked)}
                     style={{ opacity: 0, width: 0, height: 0 }}
                   />
                   <span style={{
@@ -521,7 +522,7 @@ export default function PrintSlipSettings() {
                     <span style={{
                       position: 'absolute', height: 18, width: 18, left: settings.show_logo ? 23 : 3, bottom: 3,
                       backgroundColor: 'white', borderRadius: '50%', transition: '.3s'
-                    }}/>
+                    }} />
                   </span>
                 </label>
               </div>
@@ -534,10 +535,10 @@ export default function PrintSlipSettings() {
                     <div style={{ fontSize: 12, color: '#6b7280' }}>Print restaurant name header (e.g. Saucy Bite)</div>
                   </div>
                   <label style={{ position: 'relative', display: 'inline-block', width: 44, height: 24 }}>
-                    <input 
-                      type="checkbox" 
-                      checked={settings.show_name_top} 
-                      onChange={e => handleChange('show_name_top', e.target.checked)} 
+                    <input
+                      type="checkbox"
+                      checked={settings.show_name_top}
+                      onChange={e => handleChange('show_name_top', e.target.checked)}
                       style={{ opacity: 0, width: 0, height: 0 }}
                     />
                     <span style={{
@@ -548,7 +549,7 @@ export default function PrintSlipSettings() {
                       <span style={{
                         position: 'absolute', height: 18, width: 18, left: settings.show_name_top ? 23 : 3, bottom: 3,
                         backgroundColor: 'white', borderRadius: '50%', transition: '.3s'
-                      }}/>
+                      }} />
                     </span>
                   </label>
                 </div>
@@ -571,10 +572,10 @@ export default function PrintSlipSettings() {
                     <div style={{ fontSize: 12, color: '#6b7280' }}>Subtitle below restaurant name</div>
                   </div>
                   <label style={{ position: 'relative', display: 'inline-block', width: 44, height: 24 }}>
-                    <input 
-                      type="checkbox" 
-                      checked={settings.show_tagline} 
-                      onChange={e => handleChange('show_tagline', e.target.checked)} 
+                    <input
+                      type="checkbox"
+                      checked={settings.show_tagline}
+                      onChange={e => handleChange('show_tagline', e.target.checked)}
                       style={{ opacity: 0, width: 0, height: 0 }}
                     />
                     <span style={{
@@ -585,7 +586,7 @@ export default function PrintSlipSettings() {
                       <span style={{
                         position: 'absolute', height: 18, width: 18, left: settings.show_tagline ? 23 : 3, bottom: 3,
                         backgroundColor: 'white', borderRadius: '50%', transition: '.3s'
-                      }}/>
+                      }} />
                     </span>
                   </label>
                 </div>
@@ -608,10 +609,10 @@ export default function PrintSlipSettings() {
                     <div style={{ fontSize: 12, color: '#6b7280' }}>Print daily business hours on top</div>
                   </div>
                   <label style={{ position: 'relative', display: 'inline-block', width: 44, height: 24 }}>
-                    <input 
-                      type="checkbox" 
-                      checked={settings.show_opening_time} 
-                      onChange={e => handleChange('show_opening_time', e.target.checked)} 
+                    <input
+                      type="checkbox"
+                      checked={settings.show_opening_time}
+                      onChange={e => handleChange('show_opening_time', e.target.checked)}
                       style={{ opacity: 0, width: 0, height: 0 }}
                     />
                     <span style={{
@@ -622,7 +623,7 @@ export default function PrintSlipSettings() {
                       <span style={{
                         position: 'absolute', height: 18, width: 18, left: settings.show_opening_time ? 23 : 3, bottom: 3,
                         backgroundColor: 'white', borderRadius: '50%', transition: '.3s'
-                      }}/>
+                      }} />
                     </span>
                   </label>
                 </div>
@@ -645,10 +646,10 @@ export default function PrintSlipSettings() {
                     <div style={{ fontSize: 12, color: '#6b7280' }}>Print branch location below header</div>
                   </div>
                   <label style={{ position: 'relative', display: 'inline-block', width: 44, height: 24 }}>
-                    <input 
-                      type="checkbox" 
-                      checked={settings.show_address_top} 
-                      onChange={e => handleChange('show_address_top', e.target.checked)} 
+                    <input
+                      type="checkbox"
+                      checked={settings.show_address_top}
+                      onChange={e => handleChange('show_address_top', e.target.checked)}
                       style={{ opacity: 0, width: 0, height: 0 }}
                     />
                     <span style={{
@@ -659,7 +660,7 @@ export default function PrintSlipSettings() {
                       <span style={{
                         position: 'absolute', height: 18, width: 18, left: settings.show_address_top ? 23 : 3, bottom: 3,
                         backgroundColor: 'white', borderRadius: '50%', transition: '.3s'
-                      }}/>
+                      }} />
                     </span>
                   </label>
                 </div>
@@ -706,10 +707,10 @@ export default function PrintSlipSettings() {
                   <div style={{ fontSize: 12, color: '#6b7280' }}>Print restaurant name above contact lines</div>
                 </div>
                 <label style={{ position: 'relative', display: 'inline-block', width: 44, height: 24 }}>
-                  <input 
-                    type="checkbox" 
-                    checked={settings.show_name_bottom} 
-                    onChange={e => handleChange('show_name_bottom', e.target.checked)} 
+                  <input
+                    type="checkbox"
+                    checked={settings.show_name_bottom}
+                    onChange={e => handleChange('show_name_bottom', e.target.checked)}
                     style={{ opacity: 0, width: 0, height: 0 }}
                   />
                   <span style={{
@@ -720,7 +721,7 @@ export default function PrintSlipSettings() {
                     <span style={{
                       position: 'absolute', height: 18, width: 18, left: settings.show_name_bottom ? 23 : 3, bottom: 3,
                       backgroundColor: 'white', borderRadius: '50%', transition: '.3s'
-                    }}/>
+                    }} />
                   </span>
                 </label>
               </div>
@@ -732,10 +733,10 @@ export default function PrintSlipSettings() {
                   <div style={{ fontSize: 12, color: '#6b7280' }}>Repeat location info in footer</div>
                 </div>
                 <label style={{ position: 'relative', display: 'inline-block', width: 44, height: 24 }}>
-                  <input 
-                    type="checkbox" 
-                    checked={settings.show_address_bottom} 
-                    onChange={e => handleChange('show_address_bottom', e.target.checked)} 
+                  <input
+                    type="checkbox"
+                    checked={settings.show_address_bottom}
+                    onChange={e => handleChange('show_address_bottom', e.target.checked)}
                     style={{ opacity: 0, width: 0, height: 0 }}
                   />
                   <span style={{
@@ -746,7 +747,7 @@ export default function PrintSlipSettings() {
                     <span style={{
                       position: 'absolute', height: 18, width: 18, left: settings.show_address_bottom ? 23 : 3, bottom: 3,
                       backgroundColor: 'white', borderRadius: '50%', transition: '.3s'
-                    }}/>
+                    }} />
                   </span>
                 </label>
               </div>
@@ -759,10 +760,10 @@ export default function PrintSlipSettings() {
                     <div style={{ fontSize: 12, color: '#6b7280' }}>Primary delivery & order numbers</div>
                   </div>
                   <label style={{ position: 'relative', display: 'inline-block', width: 44, height: 24 }}>
-                    <input 
-                      type="checkbox" 
-                      checked={settings.show_contact_number} 
-                      onChange={e => handleChange('show_contact_number', e.target.checked)} 
+                    <input
+                      type="checkbox"
+                      checked={settings.show_contact_number}
+                      onChange={e => handleChange('show_contact_number', e.target.checked)}
                       style={{ opacity: 0, width: 0, height: 0 }}
                     />
                     <span style={{
@@ -773,7 +774,7 @@ export default function PrintSlipSettings() {
                       <span style={{
                         position: 'absolute', height: 18, width: 18, left: settings.show_contact_number ? 23 : 3, bottom: 3,
                         backgroundColor: 'white', borderRadius: '50%', transition: '.3s'
-                      }}/>
+                      }} />
                     </span>
                   </label>
                 </div>
@@ -796,10 +797,10 @@ export default function PrintSlipSettings() {
                     <div style={{ fontSize: 12, color: '#6b7280' }}>Secondary mobile / WhatsApp line</div>
                   </div>
                   <label style={{ position: 'relative', display: 'inline-block', width: 44, height: 24 }}>
-                    <input 
-                      type="checkbox" 
-                      checked={settings.show_additional_contact} 
-                      onChange={e => handleChange('show_additional_contact', e.target.checked)} 
+                    <input
+                      type="checkbox"
+                      checked={settings.show_additional_contact}
+                      onChange={e => handleChange('show_additional_contact', e.target.checked)}
                       style={{ opacity: 0, width: 0, height: 0 }}
                     />
                     <span style={{
@@ -810,7 +811,7 @@ export default function PrintSlipSettings() {
                       <span style={{
                         position: 'absolute', height: 18, width: 18, left: settings.show_additional_contact ? 23 : 3, bottom: 3,
                         backgroundColor: 'white', borderRadius: '50%', transition: '.3s'
-                      }}/>
+                      }} />
                     </span>
                   </label>
                 </div>
@@ -852,10 +853,10 @@ export default function PrintSlipSettings() {
                       <div style={{ fontSize: 12, color: '#6b7280' }}>Display official developer/company site in footer</div>
                     </div>
                     <label style={{ position: 'relative', display: 'inline-block', width: 44, height: 24 }}>
-                      <input 
-                        type="checkbox" 
-                        checked={settings.show_company_website} 
-                        onChange={e => handleChange('show_company_website', e.target.checked)} 
+                      <input
+                        type="checkbox"
+                        checked={settings.show_company_website}
+                        onChange={e => handleChange('show_company_website', e.target.checked)}
                         style={{ opacity: 0, width: 0, height: 0 }}
                       />
                       <span style={{
@@ -866,7 +867,7 @@ export default function PrintSlipSettings() {
                         <span style={{
                           position: 'absolute', height: 18, width: 18, left: settings.show_company_website ? 23 : 3, bottom: 3,
                           backgroundColor: 'white', borderRadius: '50%', transition: '.3s'
-                        }}/>
+                        }} />
                       </span>
                     </label>
                   </div>
@@ -889,10 +890,10 @@ export default function PrintSlipSettings() {
                       <div style={{ fontSize: 12, color: '#6b7280' }}>Display technical support phone line</div>
                     </div>
                     <label style={{ position: 'relative', display: 'inline-block', width: 44, height: 24 }}>
-                      <input 
-                        type="checkbox" 
-                        checked={settings.show_company_phone} 
-                        onChange={e => handleChange('show_company_phone', e.target.checked)} 
+                      <input
+                        type="checkbox"
+                        checked={settings.show_company_phone}
+                        onChange={e => handleChange('show_company_phone', e.target.checked)}
                         style={{ opacity: 0, width: 0, height: 0 }}
                       />
                       <span style={{
@@ -903,7 +904,7 @@ export default function PrintSlipSettings() {
                         <span style={{
                           position: 'absolute', height: 18, width: 18, left: settings.show_company_phone ? 23 : 3, bottom: 3,
                           backgroundColor: 'white', borderRadius: '50%', transition: '.3s'
-                        }}/>
+                        }} />
                       </span>
                     </label>
                   </div>
@@ -959,10 +960,10 @@ export default function PrintSlipSettings() {
               <div style={{ textAlign: 'center' }}>
                 {settings.show_logo && (
                   <div style={{ marginBottom: 4 }}>
-                    <img 
-                      src={BRAND_LOGO} 
-                      alt="Logo" 
-                      style={{ maxHeight: 65, maxWidth: '50%', objectFit: 'contain', margin: '0 auto', display: 'block' }} 
+                    <img
+                      src={BRAND_LOGO}
+                      alt="Logo"
+                      style={{ maxHeight: 65, maxWidth: '50%', objectFit: 'contain', margin: '0 auto', display: 'block' }}
                     />
                   </div>
                 )}
@@ -1050,7 +1051,7 @@ export default function PrintSlipSettings() {
               </div>
 
               {/* Footer */}
-              <div style={{ borderTop: '1px dotted #444', margin: '8px 0 6px' }} />
+              <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
               <div style={{ textAlign: 'center', fontSize: 11, fontWeight: 400, color: '#000', fontWeight: 500, lineHeight: 1.4 }}>
                 <div>Thank you for your order!</div>
                 <div>Come back soon 🍕</div>
@@ -1068,14 +1069,12 @@ export default function PrintSlipSettings() {
                   <div>Mobile: {settings.additional_contact}</div>
                 )}
 
-                {(settings.show_company_website || settings.show_company_phone) && (
-                  <div style={{ marginTop: 8, paddingTop: 4, borderTop: '1px dotted #888', fontSize: 10, color: '#555' }}>
-                    {settings.show_company_website && settings.company_website && (
-                      <div>Powered by: {settings.company_website}</div>
-                    )}
-                    {settings.show_company_phone && settings.company_phone && (
-                      <div>Support: {settings.company_phone}</div>
-                    )}
+                {((settings.show_company_website && settings.company_website) || (settings.show_company_phone && settings.company_phone)) && (
+                  <div style={{ marginTop: 8, paddingTop: 5, borderTop: '1px dashed #000', fontSize: 9.5, color: '#000', whiteSpace: 'nowrap' }}>
+                    Software by {[
+                      settings.show_company_website && settings.company_website ? settings.company_website : '',
+                      settings.show_company_phone && settings.company_phone ? settings.company_phone : ''
+                    ].filter(Boolean).join(' / ')}
                   </div>
                 )}
               </div>

@@ -20,6 +20,7 @@ import Khata from './pages/Khata'
 import ManualProductionCost from './pages/ManualProductionCost'
 import PrintSlipSettings from './pages/PrintSlipSettings'
 import HelpSupport from './pages/HelpSupport'
+import MobilePOS from './pages/MobilePOS'
 import { POSProvider } from './contexts/POSContext'
 import LicenseGate from './components/LicenseGate'
 import './index.css'
@@ -37,6 +38,7 @@ export default function App() {
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/locked" element={<LockedScreen />} />
+          <Route path="/mobile" element={<MobilePOS />} />
           <Route
             element={
               <ProtectedRoute>

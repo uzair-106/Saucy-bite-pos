@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
-import { Printer, X, Edit } from 'lucide-react'
-import axios from 'axios'
+import { useState, useEffect, useRef } from 'react'
+import { Printer, X, Edit, Loader2 } from 'lucide-react'
+import axios from '../api'
+import toast from 'react-hot-toast'
 import { CURRENCY } from '../config'
 import {
   BRAND_LOGO as logo,
@@ -13,6 +14,8 @@ import {
 export default function OrderDetailModal({ order, onClose, onEdit }) {
   const [fullOrder, setFullOrder] = useState(order)
   const [loading, setLoading] = useState(!order?.items)
+  const [isPrinting, setIsPrinting] = useState(false)
+  const printLockRef = useRef(false)
 
   const [posSettings, setPosSettings] = useState(() => {
     try {
@@ -77,7 +80,10 @@ export default function OrderDetailModal({ order, onClose, onEdit }) {
     </div>
   )
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
+    if (printLockRef.current) return
+    printLockRef.current = true
+    setIsPrinting(true)
     const now = new Date(fullOrder.created_at)
     const itemRows = fullOrder.items.map((item, index) => `
       <div class="item-row">
@@ -121,12 +127,11 @@ export default function OrderDetailModal({ order, onClose, onEdit }) {
       padding: 0;
     }
     .slip-container {
-      width: 65mm;
-      max-width: 65mm;
+      width: 100%;
+      max-width: 72mm;
       box-sizing: border-box;
       margin: 0;
-      padding: 2px 2mm 10px 1mm;
-      overflow: hidden;
+      padding: 0 2mm 0 1mm;
     }
     .center {
       text-align: center;
@@ -175,7 +180,7 @@ export default function OrderDetailModal({ order, onClose, onEdit }) {
       margin: 5px 0;
     }
     .dotted {
-      border-top: 1px dotted #444;
+      border-top: 1px dashed #000;
       margin: 5px 0;
     }
     .meta-section {
@@ -205,7 +210,7 @@ export default function OrderDetailModal({ order, onClose, onEdit }) {
       padding: 3px 0;
       font-size: 11px;
       font-weight: 700;
-      border-bottom: 1px dotted #000;
+      border-bottom: 1px dashed #000;
       margin-bottom: 3px;
       text-transform: uppercase;
     }
@@ -332,10 +337,12 @@ export default function OrderDetailModal({ order, onClose, onEdit }) {
     ${printSlipSettings?.show_address_bottom && printSlipSettings?.restaurant_address ? `<p class="sub">${printSlipSettings.restaurant_address}</p>` : ''}
     ${printSlipSettings?.show_contact_number && printSlipSettings?.restaurant_phone ? `<p class="sub">Tel: ${printSlipSettings.restaurant_phone}</p>` : ''}
     ${printSlipSettings?.show_additional_contact && printSlipSettings?.additional_contact ? `<p class="sub">Mobile: ${printSlipSettings.additional_contact}</p>` : ''}
-    ${(printSlipSettings?.show_company_website || printSlipSettings?.show_company_phone) ? `
-      <div style="margin-top: 8px; padding-top: 4px; border-top: 1px dotted #000; font-size: 10px; color: #000; font-weight: 500;">
-        ${printSlipSettings.show_company_website && printSlipSettings.company_website ? `<div>Powered by: ${printSlipSettings.company_website}</div>` : ''}
-        ${printSlipSettings.show_company_phone && printSlipSettings.company_phone ? `<div>Support: ${printSlipSettings.company_phone}</div>` : ''}
+    ${((printSlipSettings?.show_company_website && printSlipSettings?.company_website) || (printSlipSettings?.show_company_phone && printSlipSettings?.company_phone)) ? `
+      <div style="margin-top: 8px; padding-top: 5px; border-top: 1px dashed #000; font-size: 9.5px; color: #000; font-weight: 500; white-space: nowrap;">
+        Software by ${[
+          printSlipSettings.show_company_website && printSlipSettings.company_website ? printSlipSettings.company_website : '',
+          printSlipSettings.show_company_phone && printSlipSettings.company_phone ? printSlipSettings.company_phone : ''
+        ].filter(Boolean).join(' / ')}
       </div>
     ` : ''}
   </div>
@@ -348,93 +355,113 @@ export default function OrderDetailModal({ order, onClose, onEdit }) {
     try {
       const savedP = localStorage.getItem('printer_settings')
       if (savedP) printerCfg = JSON.parse(savedP)
-    } catch (e) {}
+    } catch (e) { }
 
     const triggerIframePrint = () => {
       if (typeof window !== 'undefined' && window.electronAPI?.printSilent) {
-        window.electronAPI.printSilent({ html, silent: true }).catch(err => {
-          console.warn('Electron silent print failed:', err);
+        return window.electronAPI.printSilent({ html, silent: true }).then((res) => {
+          if (res && res.success === false) {
+            throw new Error(res.error || 'Electron silent print failed');
+          }
+          return res;
         });
-        return;
       }
-      const iframe = document.createElement('iframe');
-      iframe.style.position = 'fixed';
-      iframe.style.right = '0';
-      iframe.style.bottom = '0';
-      iframe.style.width = '0';
-      iframe.style.height = '0';
-      iframe.style.border = 'none';
-      document.body.appendChild(iframe);
+      return new Promise((resolve, reject) => {
+        const iframe = document.createElement('iframe');
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = 'none';
+        document.body.appendChild(iframe);
 
-      try {
-        const doc = iframe.contentWindow.document;
-        doc.open();
-        doc.write(html);
-        doc.close();
+        try {
+          const doc = iframe.contentWindow.document;
+          doc.open();
+          doc.write(html);
+          doc.close();
 
-        setTimeout(() => {
-          iframe.contentWindow.focus();
-          iframe.contentWindow.print();
           setTimeout(() => {
-            if (document.body.contains(iframe)) {
-              document.body.removeChild(iframe);
+            try {
+              iframe.contentWindow.focus();
+              iframe.contentWindow.print();
+              resolve({ success: true });
+            } catch (pErr) {
+              reject(pErr);
+            } finally {
+              setTimeout(() => {
+                if (document.body.contains(iframe)) {
+                  document.body.removeChild(iframe);
+                }
+              }, 1000);
             }
-          }, 1000);
-        }, 500);
-      } catch (err) {
-        console.warn('Iframe printing failed:', err);
-        if (document.body.contains(iframe)) {
-          document.body.removeChild(iframe);
+          }, 500);
+        } catch (err) {
+          if (document.body.contains(iframe)) {
+            document.body.removeChild(iframe);
+          }
+          reject(err);
         }
-      }
+      });
     };
 
-    if (printerCfg.printer_type === 'network' && printerCfg.printer_ip) {
-      const rawLines = []
-      const center = (str) => ' '.repeat(Math.max(0, Math.floor((32 - str.length) / 2))) + str
-      const row = (l, r) => l + ' '.repeat(Math.max(1, 32 - l.length - r.length)) + r
+    try {
+      if (printerCfg.printer_type === 'network' && printerCfg.printer_ip) {
+        const rawLines = []
+        const center = (str) => ' '.repeat(Math.max(0, Math.floor((32 - str.length) / 2))) + str
+        const row = (l, r) => l + ' '.repeat(Math.max(1, 32 - l.length - r.length)) + r
 
-      if (printSlipSettings?.show_name_top !== false) rawLines.push(center(printSlipSettings?.restaurant_name || BRAND_NAME))
-      if (printSlipSettings?.show_tagline && printSlipSettings?.restaurant_tagline) rawLines.push(center(printSlipSettings.restaurant_tagline))
-      if (printSlipSettings?.show_opening_time && printSlipSettings?.opening_time) rawLines.push(center('Open: ' + printSlipSettings.opening_time))
-      if (printSlipSettings?.show_address_top && printSlipSettings?.restaurant_address) rawLines.push(center(printSlipSettings.restaurant_address))
-      rawLines.push('-'.repeat(32))
-      rawLines.push(row('Order #' + (order.order_number || order.slip_number || order.id), order.order_type || ''))
-      if (order.table_number) rawLines.push('Table: ' + order.table_number)
-      rawLines.push(now.toLocaleDateString() + ' ' + now.toLocaleTimeString())
-      if (order.customer_name) rawLines.push('Customer: ' + order.customer_name)
-      if (order.customer_phone) rawLines.push('Phone: ' + order.customer_phone)
-      rawLines.push('-'.repeat(32))
-      rawLines.push(row('Item', 'Qty   Amount'))
-      rawLines.push('-'.repeat(32))
-      fullOrder.items.forEach((it, idx) => {
-        const iName = `${idx + 1}. ${it.item_name}`.slice(0, 18)
-        const iAmt = `${it.qty}  ${parseFloat(it.unit_price * it.qty).toFixed(0)}`
-        rawLines.push(row(iName, iAmt))
-      })
-      rawLines.push('-'.repeat(32))
-      rawLines.push(row('Subtotal:', CURRENCY + parseFloat(order.subtotal).toFixed(2)))
-      if (parseFloat(order.discount || 0) > 0) rawLines.push(row('Discount:', '-' + CURRENCY + parseFloat(order.discount).toFixed(2)))
-      rawLines.push(row('TOTAL:', CURRENCY + parseFloat(order.grand_total).toFixed(2)))
-      rawLines.push(row('Payment:', order.status || 'Paid'))
-      rawLines.push('-'.repeat(32))
-      rawLines.push(center('Thank you for your order!'))
-      if (printSlipSettings?.show_name_bottom !== false && printSlipSettings?.restaurant_name) rawLines.push(center(printSlipSettings.restaurant_name))
-      if (printSlipSettings?.show_contact_number && printSlipSettings?.restaurant_phone) rawLines.push(center('Tel: ' + printSlipSettings.restaurant_phone))
-      if (printSlipSettings?.show_company_website && printSlipSettings?.company_website) rawLines.push(center(printSlipSettings.company_website))
+        if (printSlipSettings?.show_name_top !== false) rawLines.push(center(printSlipSettings?.restaurant_name || BRAND_NAME))
+        if (printSlipSettings?.show_tagline && printSlipSettings?.restaurant_tagline) rawLines.push(center(printSlipSettings.restaurant_tagline))
+        if (printSlipSettings?.show_opening_time && printSlipSettings?.opening_time) rawLines.push(center('Open: ' + printSlipSettings.opening_time))
+        if (printSlipSettings?.show_address_top && printSlipSettings?.restaurant_address) rawLines.push(center(printSlipSettings.restaurant_address))
+        rawLines.push('-'.repeat(32))
+        rawLines.push(row('Order #' + (order.order_number || order.slip_number || order.id), order.order_type || ''))
+        if (order.table_number) rawLines.push('Table: ' + order.table_number)
+        rawLines.push(now.toLocaleDateString() + ' ' + now.toLocaleTimeString())
+        if (order.customer_name) rawLines.push('Customer: ' + order.customer_name)
+        if (order.customer_phone) rawLines.push('Phone: ' + order.customer_phone)
+        rawLines.push('-'.repeat(32))
+        rawLines.push(row('Item', 'Qty   Amount'))
+        rawLines.push('-'.repeat(32))
+        fullOrder.items.forEach((it, idx) => {
+          const iName = `${idx + 1}. ${it.item_name}`.slice(0, 18)
+          const iAmt = `${it.qty}  ${parseFloat(it.unit_price * it.qty).toFixed(0)}`
+          rawLines.push(row(iName, iAmt))
+        })
+        rawLines.push('-'.repeat(32))
+        rawLines.push(row('Subtotal:', CURRENCY + parseFloat(order.subtotal).toFixed(2)))
+        if (parseFloat(order.discount || 0) > 0) rawLines.push(row('Discount:', '-' + CURRENCY + parseFloat(order.discount).toFixed(2)))
+        rawLines.push(row('TOTAL:', CURRENCY + parseFloat(order.grand_total).toFixed(2)))
+        rawLines.push(row('Payment:', order.status || 'Paid'))
+        rawLines.push('-'.repeat(32))
+        rawLines.push(center('Thank you for your order!'))
+        if (printSlipSettings?.show_name_bottom !== false && printSlipSettings?.restaurant_name) rawLines.push(center(printSlipSettings.restaurant_name))
+        if (printSlipSettings?.show_contact_number && printSlipSettings?.restaurant_phone) rawLines.push(center('Tel: ' + printSlipSettings.restaurant_phone))
+        if (printSlipSettings?.show_company_website && printSlipSettings?.company_website) rawLines.push(center(printSlipSettings.company_website))
 
-      axios.post('/api/settings/print/network', {
-        ip: printerCfg.printer_ip,
-        port: printerCfg.printer_port || 9100,
-        text: rawLines.join('\n')
-      }).then(() => {
-        // Printed successfully
-      }).catch(err => {
-        console.warn('Network printing failed in modal, falling back to USB print:', err)
-        triggerIframePrint()
-      })
-    } else {
-      triggerIframePrint();
+        try {
+          await axios.post('/api/settings/print/network', {
+            ip: printerCfg.printer_ip,
+            port: printerCfg.printer_port || 9100,
+            text: rawLines.join('\n')
+          })
+          toast.success('Receipt sent to network printer!', { id: 'print-receipt' })
+        } catch (err) {
+          console.warn('Network printing failed in modal, falling back to USB print:', err)
+          await triggerIframePrint()
+          toast.success('Receipt sent to printer!', { id: 'print-receipt' })
+        }
+      } else {
+        await triggerIframePrint()
+        toast.success('Receipt sent to printer!', { id: 'print-receipt' })
+      }
+    } catch (err) {
+      toast.error(err?.message || 'Failed to print receipt. Please try again.', { id: 'print-receipt' })
+    } finally {
+      printLockRef.current = false
+      setIsPrinting(false)
     }
   }
 
@@ -531,8 +558,15 @@ export default function OrderDetailModal({ order, onClose, onEdit }) {
               <Edit size={18} /> Edit
             </button>
           )}
-          <button className="btn btn-primary" onClick={handlePrint} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-            <Printer size={18} /> Print Receipt
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={isPrinting}
+            onClick={handlePrint}
+            style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: isPrinting ? 0.78 : 1 }}
+          >
+            {isPrinting ? <Loader2 size={18} className="spin" /> : <Printer size={18} />}
+            {isPrinting ? 'Printing...' : 'Print Receipt'}
           </button>
           <button className="btn btn-secondary" onClick={onClose} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 15px' }} title="Close">
             <X size={18} />

@@ -1234,6 +1234,11 @@ tbody tr:hover td {
   padding: 20px;
 }
 
+.modal-overlay--instant {
+  backdrop-filter: none;
+  animation: none;
+}
+
 .modal {
   background: white;
   border-radius: 16px;
@@ -1244,6 +1249,10 @@ tbody tr:hover td {
   overflow-y: auto;
   box-shadow: var(--shadow-lg);
   animation: slideUp 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.modal--instant {
+  animation: none;
 }
 
 .modal-header {

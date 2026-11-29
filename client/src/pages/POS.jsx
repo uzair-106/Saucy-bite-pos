@@ -5,6 +5,7 @@ import { CURRENCY } from '../config'
 import ManageCategoriesModal from '../components/ManageCategoriesModal'
 import AddCategoryModal from '../components/AddCategoryModal'
 import OrderDetailModal from '../components/OrderDetailModal'
+import SizeSelectionModal from '../components/SizeSelectionModal'
 import {
   Search,
   ShoppingCart,
@@ -97,7 +98,7 @@ export default function POS() {
   const [khataCustomerSearch, setKhataCustomerSearch] = useState('')
   const [calculatedDiscountDetails, setCalculatedDiscountDetails] = useState(null)
   const [sizeModalItem, setSizeModalItem] = useState(null)
-  const [sizeModalSelected, setSizeModalSelected] = useState(null)
+  const closeSizeModal = useCallback(() => setSizeModalItem(null), [])
   const [confirmModal, setConfirmModal] = useState(false)
   const [discountMode, setDiscountMode] = useState('percent')
   const [discountVal, setDiscountVal] = useState('')
@@ -118,19 +119,19 @@ export default function POS() {
   const [posSettings, setPosSettings] = useState(() => {
     try {
       const saved = localStorage.getItem('pos_discount_settings')
-      return saved ? JSON.parse(saved) : { 
-        enableAutoDiscount: false, 
-        defaultDiscountPercent: 0, 
-        defaultType: 'percent', 
+      return saved ? JSON.parse(saved) : {
+        enableAutoDiscount: false,
+        defaultDiscountPercent: 0,
+        defaultType: 'percent',
         allowDiscountEdit: true,
         enableSlipNumber: true,
         nextSlipNumber: ''
       }
     } catch {
-      return { 
-        enableAutoDiscount: false, 
-        defaultDiscountPercent: 0, 
-        defaultType: 'percent', 
+      return {
+        enableAutoDiscount: false,
+        defaultDiscountPercent: 0,
+        defaultType: 'percent',
         allowDiscountEdit: true,
         enableSlipNumber: true,
         nextSlipNumber: ''
@@ -187,7 +188,7 @@ export default function POS() {
           localStorage.setItem('single_item_click_behavior', res.data.value)
         }
       })
-      .catch(() => {})
+      .catch(() => { })
 
     axios.get('/api/settings/duplicate_item_protection')
       .then(res => {
@@ -196,7 +197,7 @@ export default function POS() {
           localStorage.setItem('duplicate_item_protection', String(res.data.value))
         }
       })
-      .catch(() => {})
+      .catch(() => { })
   }, [])
 
   const fetchSavedOrders = useCallback(async () => {
@@ -548,7 +549,7 @@ export default function POS() {
       try {
         const saved = localStorage.getItem('show_menu_images');
         if (saved) setShowMenuImages(JSON.parse(saved).enabled !== false);
-      } catch {}
+      } catch { }
     };
     window.addEventListener('menu_images_settings_updated', syncImgSetting);
     window.addEventListener('app_global_refresh', fetchTableData);
@@ -613,12 +614,12 @@ export default function POS() {
     setProcessing(true)
     setActiveAction(shouldPrint ? 'complete_print' : 'complete')
     try {
-      await axios.patch(`/api/orders/${orderToComplete.id}/pay`, { 
+      await axios.patch(`/api/orders/${orderToComplete.id}/pay`, {
         payment_method: completePaymentMethod,
         khata_customer_id: targetCustId
       })
       toast.success('Order Completed successfully')
-      
+
       // Print thermal slip if requested
       if (isOnline && shouldPrint) {
         printThermalSlip(completePaymentMethod, orderToComplete.id, orderToComplete.order_number || orderToComplete.slip_number, completeReceivedAmount, orderToComplete)
@@ -653,7 +654,7 @@ export default function POS() {
         es.addEventListener('sync-pulled', () => {
           loadHeldOrders()
         })
-      } catch (_) {}
+      } catch (_) { }
     }
 
     return () => {
@@ -1155,7 +1156,7 @@ export default function POS() {
       setDiscountVal('')
       setReceivedAmount('')
       setCustomerInfo({ name: '', phone: '', address: '', discount: '', orderType: 'Dine-in', tableNumber: '', orderTaker: user?.username || user?.name || '', deliveryBoy: '', orderNote: '' })
-      
+
       if (customerInfo.orderType === 'Takeaway') setIsTakeawayOpen(true)
       if (customerInfo.orderType === 'Delivery') setIsDeliveryOpen(true)
 
@@ -1175,7 +1176,12 @@ export default function POS() {
     }
   }
 
+  const printInFlightRef = useRef(false)
+
   const printThermalSlip = (method, orderId, slipNumber, cashPaid = receivedAmount, customOrderData = null) => {
+    if (printInFlightRef.current) return;
+    printInFlightRef.current = true;
+    setTimeout(() => { printInFlightRef.current = false; }, 15000);
     const now2 = customOrderData?.created_at ? new Date(customOrderData.created_at) : new Date()
     const paymentLabel = method === 'Hold' ? `Hold (${holdPaymentMethod})` : method;
     const paidNum = parseFloat(cashPaid) || 0;
@@ -1261,12 +1267,11 @@ export default function POS() {
       padding: 0;
     }
     .slip-container {
-      width: 65mm;
-      max-width: 65mm;
+      width: 100%;
+      max-width: 72mm;
       box-sizing: border-box;
       margin: 0;
-      padding: 2px 2mm 10px 1mm;
-      overflow: hidden;
+      padding: 0 2mm 0 1mm;
     }
     .center {
       text-align: center;
@@ -1315,7 +1320,7 @@ export default function POS() {
       margin: 5px 0;
     }
     .dotted {
-      border-top: 1px dotted #444;
+      border-top: 1px dashed #000;
       margin: 5px 0;
     }
     .meta-section {
@@ -1345,7 +1350,7 @@ export default function POS() {
       padding: 3px 0;
       font-size: 11px;
       font-weight: 700;
-      border-bottom: 1px dotted #000;
+      border-bottom: 1px dashed #000;
       margin-bottom: 3px;
       text-transform: uppercase;
     }
@@ -1482,10 +1487,12 @@ export default function POS() {
     ${printSlipSettings?.show_address_bottom && printSlipSettings?.restaurant_address ? `<p class="sub">${printSlipSettings.restaurant_address}</p>` : ''}
     ${printSlipSettings?.show_contact_number && printSlipSettings?.restaurant_phone ? `<p class="sub">Tel: ${printSlipSettings.restaurant_phone}</p>` : ''}
     ${printSlipSettings?.show_additional_contact && printSlipSettings?.additional_contact ? `<p class="sub">Mobile: ${printSlipSettings.additional_contact}</p>` : ''}
-    ${(printSlipSettings?.show_company_website || printSlipSettings?.show_company_phone) ? `
-      <div style="margin-top: 8px; padding-top: 4px; border-top: 1px dotted #000; font-size: 10px; color: #000; font-weight: 500;">
-        ${printSlipSettings.show_company_website && printSlipSettings.company_website ? `<div>Powered by: ${printSlipSettings.company_website}</div>` : ''}
-        ${printSlipSettings.show_company_phone && printSlipSettings.company_phone ? `<div>Support: ${printSlipSettings.company_phone}</div>` : ''}
+    ${((printSlipSettings?.show_company_website && printSlipSettings?.company_website) || (printSlipSettings?.show_company_phone && printSlipSettings?.company_phone)) ? `
+      <div style="margin-top: 8px; padding-top: 5px; border-top: 1px dashed #000; font-size: 9.5px; color: #000; font-weight: 500; white-space: nowrap;">
+        Software by ${[
+          printSlipSettings.show_company_website && printSlipSettings.company_website ? printSlipSettings.company_website : '',
+          printSlipSettings.show_company_phone && printSlipSettings.company_phone ? printSlipSettings.company_phone : ''
+        ].filter(Boolean).join(' / ')}
       </div>
     ` : ''}
   </div>
@@ -1498,12 +1505,19 @@ export default function POS() {
     try {
       const savedP = localStorage.getItem('printer_settings')
       if (savedP) printerCfg = JSON.parse(savedP)
-    } catch (e) {}
+    } catch (e) { }
 
     const triggerIframePrint = () => {
       if (typeof window !== 'undefined' && window.electronAPI?.printSilent) {
-        window.electronAPI.printSilent({ html, silent: true }).catch(err => {
+        window.electronAPI.printSilent({ html, silent: true }).then((res) => {
+          if (res && res.success === false && !res.duplicateBlocked) {
+            toast.error(res.error || 'Printing failed.', { id: 'pos-print' });
+          }
+        }).catch(err => {
           console.warn('Electron silent print failed:', err);
+          toast.error('Printing failed.', { id: 'pos-print' });
+        }).finally(() => {
+          printInFlightRef.current = false;
         });
         return;
       }
@@ -1525,6 +1539,7 @@ export default function POS() {
         setTimeout(() => {
           iframe.contentWindow.focus();
           iframe.contentWindow.print();
+          printInFlightRef.current = false;
           setTimeout(() => {
             if (document.body.contains(iframe)) {
               document.body.removeChild(iframe);
@@ -1532,6 +1547,7 @@ export default function POS() {
           }, 1000);
         }, 500);
       } catch (err) {
+        printInFlightRef.current = false;
         console.warn('Iframe printing failed:', err);
         toast.error('Printing failed! Please check browser settings.', { duration: 4000 });
         if (document.body.contains(iframe)) {
@@ -1752,8 +1768,8 @@ export default function POS() {
               {/* Mobile / Category Menu Button when viewing menu */}
               {(!showTableSelection || customerInfo.orderType !== 'Dine-in') && (
                 <div className="mobile-menu-wrapper" style={{ position: 'relative' }}>
-                  <button 
-                    className="btn btn-secondary btn-icon" 
+                  <button
+                    className="btn btn-secondary btn-icon"
                     onClick={() => setShowMobileMenu(!showMobileMenu)}
                     style={{ width: 32, height: 32, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                   >
@@ -1834,21 +1850,20 @@ export default function POS() {
                     }
 
                     const smallOpt = sizeOptionsParsed.find(x => x.name.toUpperCase() === 'S');
-                    const displayPrice = smallOpt 
-                      ? smallOpt.price 
+                    const displayPrice = smallOpt
+                      ? smallOpt.price
                       : Math.min(...sizeOptionsParsed.map(x => x.price));
 
                     const handleItemCardClick = () => {
+                      if (sizeModalItem) return;
                       if (sizeOptionsParsed.length > 1) {
                         // Multi-size item: Always open size selection modal
                         setSizeModalItem({ ...item, sizeOptionsParsed });
-                        setSizeModalSelected(sizeOptionsParsed[0].name);
                       } else {
                         // Single-size item: Check developer setting
                         const singleOpt = sizeOptionsParsed[0] || { name: 'Regular', price: parseFloat(item.price) || 0 };
                         if (singleItemClickBehavior === 'ask') {
                           setSizeModalItem({ ...item, sizeOptionsParsed });
-                          setSizeModalSelected(singleOpt.name);
                         } else {
                           // Direct Add to Cart
                           addToCart(item, singleOpt);
@@ -1916,13 +1931,13 @@ export default function POS() {
 
         {/* Right: Cart & Punching Orders */}
         <div className="pos-right">
-          
+
           {/* Always visible Punching Orders Background */}
           <div className="pos-punching-orders" style={{ overflowY: 'auto' }}>
             <div className="punching-section dine-in" style={{ flexShrink: 0 }}>
-              <h3><CheckCircle2 size={18}/> Dine-in Orders
-                {holdOrders.filter(o => o.order_type === 'Dine-in').length > 0 && 
-                  <span style={{fontSize: 12, background: 'var(--red)', color: 'white', padding: '2px 8px', borderRadius: 10, marginLeft: 'auto', marginRight: 45}}>{holdOrders.filter(o => o.order_type === 'Dine-in').length} Orders</span>
+              <h3><CheckCircle2 size={18} /> Dine-in Orders
+                {holdOrders.filter(o => o.order_type === 'Dine-in').length > 0 &&
+                  <span style={{ fontSize: 12, background: 'var(--red)', color: 'white', padding: '2px 8px', borderRadius: 10, marginLeft: 'auto', marginRight: 45 }}>{holdOrders.filter(o => o.order_type === 'Dine-in').length} Orders</span>
                 }
               </h3>
               <div className="punching-orders-list">
@@ -1930,9 +1945,9 @@ export default function POS() {
                   <div key={order.id} className="punching-card">
                     <div className="punching-card-header">
                       <strong>Order #{order.order_number || order.slip_number || order.id}</strong>
-                      <span style={{color: 'var(--red)', fontWeight: 'bold'}}>{CURRENCY}{parseFloat(order.grand_total).toFixed(2)}</span>
+                      <span style={{ color: 'var(--red)', fontWeight: 'bold' }}>{CURRENCY}{parseFloat(order.grand_total).toFixed(2)}</span>
                     </div>
-                    
+
                     {order.items && order.items.length > 0 && (
                       <div className="punching-card-items">
                         {order.items.map((item, idx) => (
@@ -1943,37 +1958,37 @@ export default function POS() {
                         ))}
                       </div>
                     )}
-                    
+
                     <div className="punching-card-footer">
                       <div className="punching-card-meta">
                         {order.table_number && <span>Table: {order.table_number}</span>}
                         {order.order_taker && <span>Taker: {order.order_taker}</span>}
                       </div>
-                      <div style={{display: 'flex', gap: 6}}>
-                        <button className="btn btn-secondary btn-sm" style={{fontSize: 11, padding: '4px 6px', display: 'flex', alignItems: 'center', justifyContent: 'center'}} onClick={() => handleEditOrder(order)} title="Edit Order">
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button className="btn btn-secondary btn-sm" style={{ fontSize: 11, padding: '4px 6px', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => handleEditOrder(order)} title="Edit Order">
                           <Edit size={14} />
                         </button>
-                        <button className="btn btn-secondary btn-sm" style={{fontSize: 11, padding: '4px 8px'}} onClick={() => { setSelectedOrder(order); setShowOrderDetails(true); }}>
+                        <button className="btn btn-secondary btn-sm" style={{ fontSize: 11, padding: '4px 8px' }} onClick={() => { setSelectedOrder(order); setShowOrderDetails(true); }}>
                           Detail View
                         </button>
-                        <button className="btn btn-success btn-sm" style={{fontSize: 11, padding: '4px 8px'}} onClick={() => { setOrderToComplete(order); setCompletePaymentMethod('Cash'); }}>
+                        <button className="btn btn-success btn-sm" style={{ fontSize: 11, padding: '4px 8px' }} onClick={() => { setOrderToComplete(order); setCompletePaymentMethod('Cash'); }}>
                           Complete
                         </button>
                       </div>
                     </div>
                   </div>
                 ))}
-                {holdOrders.filter(o => o.order_type === 'Dine-in').length === 0 && <p style={{fontSize: 13, color: 'var(--text-muted)'}}>No active Dine-in orders</p>}
+                {holdOrders.filter(o => o.order_type === 'Dine-in').length === 0 && <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No active Dine-in orders</p>}
               </div>
             </div>
-            
+
             {/* Takeaway Section - Collapsible */}
             <div className="punching-section takeaway" style={{ flex: isTakeawayOpen ? 1.5 : 'none', minHeight: isTakeawayOpen ? 0 : 'auto', borderBottom: '2px dashed #ddd', paddingBottom: 10, flexShrink: 0 }}>
               <h3 onClick={() => setIsTakeawayOpen(!isTakeawayOpen)} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><ShoppingBag size={18}/> Takeaway Orders</span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><ShoppingBag size={18} /> Takeaway Orders</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginRight: 45 }}>
-                  {holdOrders.filter(o => o.order_type === 'Takeaway').length > 0 && 
-                    <span style={{fontSize: 12, background: 'var(--red)', color: 'white', padding: '2px 8px', borderRadius: 10}}>{holdOrders.filter(o => o.order_type === 'Takeaway').length} Orders</span>
+                  {holdOrders.filter(o => o.order_type === 'Takeaway').length > 0 &&
+                    <span style={{ fontSize: 12, background: 'var(--red)', color: 'white', padding: '2px 8px', borderRadius: 10 }}>{holdOrders.filter(o => o.order_type === 'Takeaway').length} Orders</span>
                   }
                   {isTakeawayOpen && <X size={18} />}
                 </div>
@@ -1984,9 +1999,9 @@ export default function POS() {
                     <div key={order.id} className="punching-card">
                       <div className="punching-card-header">
                         <strong>Order #{order.order_number || order.slip_number || order.id}</strong>
-                        <span style={{color: 'var(--red)', fontWeight: 'bold'}}>{CURRENCY}{parseFloat(order.grand_total).toFixed(2)}</span>
+                        <span style={{ color: 'var(--red)', fontWeight: 'bold' }}>{CURRENCY}{parseFloat(order.grand_total).toFixed(2)}</span>
                       </div>
-                      
+
                       {order.items && order.items.length > 0 && (
                         <div className="punching-card-items">
                           {order.items.map((item, idx) => (
@@ -2003,21 +2018,21 @@ export default function POS() {
                           {order.customer_name && <span>Name: {order.customer_name}</span>}
                           {order.customer_phone && <span>Phone: {order.customer_phone}</span>}
                         </div>
-                        <div style={{display: 'flex', gap: 6}}>
-                          <button className="btn btn-secondary btn-sm" style={{fontSize: 11, padding: '4px 6px', display: 'flex', alignItems: 'center', justifyContent: 'center'}} onClick={() => handleEditOrder(order)} title="Edit Order">
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button className="btn btn-secondary btn-sm" style={{ fontSize: 11, padding: '4px 6px', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => handleEditOrder(order)} title="Edit Order">
                             <Edit size={14} />
                           </button>
-                          <button className="btn btn-secondary btn-sm" style={{fontSize: 11, padding: '4px 8px'}} onClick={() => { setSelectedOrder(order); setShowOrderDetails(true); }}>
+                          <button className="btn btn-secondary btn-sm" style={{ fontSize: 11, padding: '4px 8px' }} onClick={() => { setSelectedOrder(order); setShowOrderDetails(true); }}>
                             Detail View
                           </button>
-                          <button className="btn btn-success btn-sm" style={{fontSize: 11, padding: '4px 8px'}} onClick={() => { setOrderToComplete(order); setCompletePaymentMethod('Cash'); }}>
+                          <button className="btn btn-success btn-sm" style={{ fontSize: 11, padding: '4px 8px' }} onClick={() => { setOrderToComplete(order); setCompletePaymentMethod('Cash'); }}>
                             Complete
                           </button>
                         </div>
                       </div>
                     </div>
                   ))}
-                  {holdOrders.filter(o => o.order_type === 'Takeaway').length === 0 && <p style={{fontSize: 13, color: 'var(--text-muted)'}}>No active Takeaway orders</p>}
+                  {holdOrders.filter(o => o.order_type === 'Takeaway').length === 0 && <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No active Takeaway orders</p>}
                 </div>
               )}
             </div>
@@ -2025,54 +2040,54 @@ export default function POS() {
             {/* Delivery Section - Collapsible */}
             <div className="punching-section delivery" style={{ flex: isDeliveryOpen ? 1.5 : 'none', minHeight: isDeliveryOpen ? 0 : 'auto', paddingBottom: 10, flexShrink: 0 }}>
               <h3 onClick={() => setIsDeliveryOpen(!isDeliveryOpen)} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><Clock size={18}/> Delivery Orders</span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><Clock size={18} /> Delivery Orders</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginRight: 45 }}>
-                  {holdOrders.filter(o => o.order_type === 'Delivery').length > 0 && 
-                    <span style={{fontSize: 12, background: 'var(--red)', color: 'white', padding: '2px 8px', borderRadius: 10}}>{holdOrders.filter(o => o.order_type === 'Delivery').length} Orders</span>
+                  {holdOrders.filter(o => o.order_type === 'Delivery').length > 0 &&
+                    <span style={{ fontSize: 12, background: 'var(--red)', color: 'white', padding: '2px 8px', borderRadius: 10 }}>{holdOrders.filter(o => o.order_type === 'Delivery').length} Orders</span>
                   }
                   {isDeliveryOpen && <X size={18} />}
                 </div>
               </h3>
               {isDeliveryOpen && (
                 <div className="punching-orders-list" style={{ overflowY: 'auto', flex: 1 }}>
-                {holdOrders.filter(o => o.order_type === 'Delivery').map(order => (
-                  <div key={order.id} className="punching-card">
-                    <div className="punching-card-header">
-                      <strong>Order #{order.order_number || order.slip_number || order.id}</strong>
-                      <span style={{color: 'var(--red)', fontWeight: 'bold'}}>{CURRENCY}{parseFloat(order.grand_total).toFixed(2)}</span>
-                    </div>
-                    
-                    {order.items && order.items.length > 0 && (
-                      <div className="punching-card-items">
-                        {order.items.map((item, idx) => (
-                          <div key={idx} className="punching-card-item-row">
-                            <span className="punching-card-item-name">{item.qty}x {item.item_name}</span>
-                            <span className="punching-card-item-price">{CURRENCY}{parseFloat(item.qty * item.unit_price).toFixed(2)}</span>
-                          </div>
-                        ))}
+                  {holdOrders.filter(o => o.order_type === 'Delivery').map(order => (
+                    <div key={order.id} className="punching-card">
+                      <div className="punching-card-header">
+                        <strong>Order #{order.order_number || order.slip_number || order.id}</strong>
+                        <span style={{ color: 'var(--red)', fontWeight: 'bold' }}>{CURRENCY}{parseFloat(order.grand_total).toFixed(2)}</span>
                       </div>
-                    )}
 
-                    <div className="punching-card-footer">
-                      <div className="punching-card-meta">
-                        {order.customer_name && <span>Name: {order.customer_name}</span>}
-                      </div>
-                      <div style={{display: 'flex', gap: 6}}>
-                        <button className="btn btn-secondary btn-sm" style={{fontSize: 11, padding: '4px 6px', display: 'flex', alignItems: 'center', justifyContent: 'center'}} onClick={() => handleEditOrder(order)} title="Edit Order">
-                          <Edit size={14} />
-                        </button>
-                        <button className="btn btn-secondary btn-sm" style={{fontSize: 11, padding: '4px 8px'}} onClick={() => { setSelectedOrder(order); setShowOrderDetails(true); }}>
-                          Detail View
-                        </button>
-                        <button className="btn btn-success btn-sm" style={{fontSize: 11, padding: '4px 8px'}} onClick={() => { setOrderToComplete(order); setCompletePaymentMethod('Cash'); }}>
-                          Complete
-                        </button>
+                      {order.items && order.items.length > 0 && (
+                        <div className="punching-card-items">
+                          {order.items.map((item, idx) => (
+                            <div key={idx} className="punching-card-item-row">
+                              <span className="punching-card-item-name">{item.qty}x {item.item_name}</span>
+                              <span className="punching-card-item-price">{CURRENCY}{parseFloat(item.qty * item.unit_price).toFixed(2)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="punching-card-footer">
+                        <div className="punching-card-meta">
+                          {order.customer_name && <span>Name: {order.customer_name}</span>}
+                        </div>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button className="btn btn-secondary btn-sm" style={{ fontSize: 11, padding: '4px 6px', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => handleEditOrder(order)} title="Edit Order">
+                            <Edit size={14} />
+                          </button>
+                          <button className="btn btn-secondary btn-sm" style={{ fontSize: 11, padding: '4px 8px' }} onClick={() => { setSelectedOrder(order); setShowOrderDetails(true); }}>
+                            Detail View
+                          </button>
+                          <button className="btn btn-success btn-sm" style={{ fontSize: 11, padding: '4px 8px' }} onClick={() => { setOrderToComplete(order); setCompletePaymentMethod('Cash'); }}>
+                            Complete
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
-                {holdOrders.filter(o => o.order_type === 'Delivery').length === 0 && <p style={{fontSize: 13, color: 'var(--text-muted)'}}>No active Delivery orders</p>}
-              </div>
+                  ))}
+                  {holdOrders.filter(o => o.order_type === 'Delivery').length === 0 && <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No active Delivery orders</p>}
+                </div>
               )}
             </div>
           </div>
@@ -2329,73 +2344,14 @@ export default function POS() {
       </div >
 
       {/* Size Selection Modal */}
-      {
-        sizeModalItem && (
-          <div className="modal-overlay" onClick={e => { if (e.target.classList.contains('modal-overlay')) setSizeModalItem(null) }}>
-            <div className="modal" style={{ maxWidth: 440, padding: 24 }}>
-              <div className="modal-header" style={{ marginBottom: 16 }}>
-                <h3 style={{ fontSize: 18 }}>Select Size</h3>
-                <button className="modal-close" onClick={() => setSizeModalItem(null)}>✕</button>
-              </div>
-
-              <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 24 }}>
-                {showMenuImages && sizeModalItem.image_url && (
-                  <img src={resolveProductImage(sizeModalItem.image_url)} alt={sizeModalItem.name} style={{ width: 64, height: 64, borderRadius: 10, objectFit: 'cover' }} onError={e => { e.target.style.display = 'none' }} />
-                )}
-                <div>
-                  <h4 style={{ fontSize: 16, margin: 0, color: 'var(--text-primary)' }}>{sizeModalItem.name}</h4>
-                  <p style={{ fontSize: 13, color: 'var(--text-muted)', margin: '2px 0 0' }}>Choose your preferred option</p>
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 12, marginBottom: 28 }}>
-                {sizeModalItem.sizeOptionsParsed.map(sz => {
-                  const isSelected = sizeModalSelected === sz.name;
-                  return (
-                    <div
-                      key={sz.name}
-                      onClick={() => setSizeModalSelected(sz.name)}
-                      style={{
-                        border: isSelected ? '2px solid var(--red)' : '2px solid var(--surface-2)',
-                        background: isSelected ? 'rgba(227,24,55,0.04)' : 'white',
-                        borderRadius: 10,
-                        padding: '14px 16px',
-                        cursor: 'pointer',
-                        textAlign: 'center',
-                        transition: 'all 0.2s ease',
-                        boxShadow: isSelected ? '0 4px 12px rgba(227,24,55,0.1)' : 'none'
-                      }}
-                    >
-                      <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 6, color: isSelected ? 'var(--red)' : 'var(--text-primary)' }}>{sz.name}</div>
-                      <div style={{ fontSize: 13, color: 'var(--text-secondary)', fontWeight: 500 }}>{CURRENCY}{parseFloat(sz.price).toFixed(2)}</div>
-                    </div>
-                  )
-                })}
-              </div>
-
-              {(() => {
-                const activeSize = sizeModalItem.sizeOptionsParsed.find(s => s.name === sizeModalSelected);
-                if (!activeSize) return null;
-
-                return (
-                  <button
-                    className="btn btn-primary"
-                    style={{ width: '100%', padding: '16px', fontSize: 16, justifyContent: 'center', borderRadius: 10 }}
-                    onClick={() => {
-                      addToCart(sizeModalItem, { name: activeSize.name, price: activeSize.price });
-                      setSizeModalItem(null);
-                    }}
-                  >
-                    <span>Add <span style={{ fontWeight: 800 }}>{activeSize.name}</span> to Cart</span>
-                    <span style={{ margin: '0 8px', opacity: 0.5 }}>|</span>
-                    <span>{CURRENCY}{parseFloat(activeSize.price).toFixed(2)}</span>
-                  </button>
-                )
-              })()}
-            </div>
-          </div>
-        )
-      }
+      <SizeSelectionModal
+        item={sizeModalItem}
+        showMenuImages={showMenuImages}
+        resolveProductImage={resolveProductImage}
+        currency={CURRENCY}
+        onClose={closeSizeModal}
+        onAddToCart={addToCart}
+      />
       {/* Confirm Order Modal */}
       {
         confirmModal && (
@@ -2522,12 +2478,12 @@ export default function POS() {
                               Customer Name {isKhataActive && <span style={{ color: '#16a34a' }}>* (Khata Account)</span>}
                             </label>
                             {isKhataActive ? (
-                              <input 
-                                className="form-control" 
-                                readOnly 
-                                disabled 
-                                value={selectedKhataCustomer ? `${selectedKhataCustomer.name} (Khata)` : 'Select Khata Customer below'} 
-                                style={{ padding: '6px 10px', fontSize: 13, background: '#f0fdf4', borderColor: '#86efac', color: '#166534', fontWeight: 600 }} 
+                              <input
+                                className="form-control"
+                                readOnly
+                                disabled
+                                value={selectedKhataCustomer ? `${selectedKhataCustomer.name} (Khata)` : 'Select Khata Customer below'}
+                                style={{ padding: '6px 10px', fontSize: 13, background: '#f0fdf4', borderColor: '#86efac', color: '#166534', fontWeight: 600 }}
                               />
                             ) : (
                               <input autoFocus className="form-control" placeholder="Customer Name" value={customerInfo.name} onChange={e => setCustomerInfo({ ...customerInfo, name: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
@@ -2569,12 +2525,12 @@ export default function POS() {
                               Customer Name {isKhataActive && <span style={{ color: '#16a34a' }}>* (Khata Account)</span>}
                             </label>
                             {isKhataActive ? (
-                              <input 
-                                className="form-control" 
-                                readOnly 
-                                disabled 
-                                value={selectedKhataCustomer ? `${selectedKhataCustomer.name} (Khata)` : 'Select Khata Customer below'} 
-                                style={{ padding: '6px 10px', fontSize: 13, background: '#f0fdf4', borderColor: '#86efac', color: '#166534', fontWeight: 600 }} 
+                              <input
+                                className="form-control"
+                                readOnly
+                                disabled
+                                value={selectedKhataCustomer ? `${selectedKhataCustomer.name} (Khata)` : 'Select Khata Customer below'}
+                                style={{ padding: '6px 10px', fontSize: 13, background: '#f0fdf4', borderColor: '#86efac', color: '#166534', fontWeight: 600 }}
                               />
                             ) : (
                               <input autoFocus className="form-control" placeholder="Customer Name" value={customerInfo.name} onChange={e => setCustomerInfo({ ...customerInfo, name: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
@@ -2605,12 +2561,12 @@ export default function POS() {
                               Customer Name {isKhataActive && <span style={{ color: '#16a34a' }}>* (Khata Account)</span>}
                             </label>
                             {isKhataActive ? (
-                              <input 
-                                className="form-control" 
-                                readOnly 
-                                disabled 
-                                value={selectedKhataCustomer ? `${selectedKhataCustomer.name} (Khata)` : 'Select Khata Customer below'} 
-                                style={{ padding: '6px 10px', fontSize: 13, background: '#f0fdf4', borderColor: '#86efac', color: '#166534', fontWeight: 600 }} 
+                              <input
+                                className="form-control"
+                                readOnly
+                                disabled
+                                value={selectedKhataCustomer ? `${selectedKhataCustomer.name} (Khata)` : 'Select Khata Customer below'}
+                                style={{ padding: '6px 10px', fontSize: 13, background: '#f0fdf4', borderColor: '#86efac', color: '#166534', fontWeight: 600 }}
                               />
                             ) : (
                               <input autoFocus className="form-control" placeholder="Customer Name" value={customerInfo.name} onChange={e => setCustomerInfo({ ...customerInfo, name: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
@@ -2658,13 +2614,13 @@ export default function POS() {
                                 <label style={{ fontSize: 12, color: '#166534', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: 4, marginBottom: 2 }}>
                                   <Lock size={12} color="#166534" /> Khata Discount (Locked)
                                 </label>
-                                <div style={{ 
-                                  padding: '6px 10px', 
-                                  fontSize: 13, 
-                                  fontWeight: 600, 
-                                  background: '#f0fdf4', 
-                                  border: '1px solid #86efac', 
-                                  borderRadius: 6, 
+                                <div style={{
+                                  padding: '6px 10px',
+                                  fontSize: 13,
+                                  fontWeight: 600,
+                                  background: '#f0fdf4',
+                                  border: '1px solid #86efac',
+                                  borderRadius: 6,
                                   color: '#15803d',
                                   display: 'flex',
                                   justifyContent: 'space-between',
@@ -2716,18 +2672,18 @@ export default function POS() {
                                     </button>
                                   </div>
                                 </div>
-                                <input 
-                                  className="form-control" 
-                                  type="number" 
-                                  step="any" 
+                                <input
+                                  className="form-control"
+                                  type="number"
+                                  step="any"
                                   disabled={!isDiscountEditable}
                                   readOnly={!isDiscountEditable}
-                                  placeholder={discountMode === 'percent' ? 'e.g. 10' : '0.00'} 
-                                  value={discountVal} 
-                                  onChange={e => isDiscountEditable && handleDiscountChange(e.target.value, discountMode)} 
-                                  style={{ 
-                                    padding: '6px 10px', 
-                                    fontSize: 13, 
+                                  placeholder={discountMode === 'percent' ? 'e.g. 10' : '0.00'}
+                                  value={discountVal}
+                                  onChange={e => isDiscountEditable && handleDiscountChange(e.target.value, discountMode)}
+                                  style={{
+                                    padding: '6px 10px',
+                                    fontSize: 13,
                                     backgroundColor: !isDiscountEditable ? '#f1f3f5' : 'inherit',
                                     cursor: !isDiscountEditable ? 'not-allowed' : 'text'
                                   }}
@@ -2752,34 +2708,34 @@ export default function POS() {
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
                         <label style={{ fontSize: 12, fontWeight: 'bold', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>Hold Type:</label>
                         <div style={{ display: 'flex', gap: 6, flex: 1, overflowX: 'auto', paddingBottom: 2 }}>
-                          <button 
+                          <button
                             type="button"
-                            className={`btn btn-sm ${holdPaymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`} 
-                            style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} 
+                            className={`btn btn-sm ${holdPaymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`}
+                            style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }}
                             onClick={() => { setHoldPaymentMethod('Cash'); removeKhataDiscount(); }}
                           >
                             <Banknote size={14} /> Cash
                           </button>
-                          <button 
+                          <button
                             type="button"
-                            className={`btn btn-sm ${holdPaymentMethod === 'Online' ? 'btn-primary' : 'btn-secondary'}`} 
-                            style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} 
+                            className={`btn btn-sm ${holdPaymentMethod === 'Online' ? 'btn-primary' : 'btn-secondary'}`}
+                            style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }}
                             onClick={() => { setHoldPaymentMethod('Online'); removeKhataDiscount(); }}
                           >
                             <CreditCard size={14} /> Online
                           </button>
-                          <button 
+                          <button
                             type="button"
-                            className={`btn btn-sm ${holdPaymentMethod === 'Pending' ? 'btn-primary' : 'btn-secondary'}`} 
-                            style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} 
+                            className={`btn btn-sm ${holdPaymentMethod === 'Pending' ? 'btn-primary' : 'btn-secondary'}`}
+                            style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }}
                             onClick={() => { setHoldPaymentMethod('Pending'); removeKhataDiscount(); }}
                           >
                             <Clock size={14} /> Pending
                           </button>
-                          <button 
+                          <button
                             type="button"
-                            className={`btn btn-sm ${holdPaymentMethod === 'Khata' ? 'btn-primary' : 'btn-secondary'}`} 
-                            style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }} 
+                            className={`btn btn-sm ${holdPaymentMethod === 'Khata' ? 'btn-primary' : 'btn-secondary'}`}
+                            style={{ flex: '0 0 auto', minWidth: 70, justifyContent: 'center', gap: 4, padding: '4px 8px', fontSize: 12 }}
                             onClick={() => { setHoldPaymentMethod('Khata'); fetchKhataCustomers(); }}
                           >
                             <BookOpen size={14} /> Khata
@@ -2787,39 +2743,39 @@ export default function POS() {
                         </div>
                       </div>
                     )}
-                    
+
                     {paymentMethod !== 'Hold' && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
                         <label style={{ fontSize: 12, fontWeight: 'bold', color: 'var(--text-secondary)' }}>Payment Method:</label>
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
-                          <button 
-                            type="button" 
-                            className={`btn btn-sm ${paymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`} 
-                            style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }} 
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${paymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`}
+                            style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }}
                             onClick={() => { setPaymentMethod('Cash'); removeKhataDiscount(); }}
                           >
                             <Banknote size={14} /> Cash
                           </button>
-                          <button 
-                            type="button" 
-                            className={`btn btn-sm ${paymentMethod === 'Card' || paymentMethod === 'Online' ? 'btn-primary' : 'btn-secondary'}`} 
-                            style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }} 
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${paymentMethod === 'Card' || paymentMethod === 'Online' ? 'btn-primary' : 'btn-secondary'}`}
+                            style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }}
                             onClick={() => { setPaymentMethod('Card'); removeKhataDiscount(); }}
                           >
                             <CreditCard size={14} /> Card
                           </button>
-                          <button 
-                            type="button" 
-                            className={`btn btn-sm ${paymentMethod === 'Credit' ? 'btn-primary' : 'btn-secondary'}`} 
-                            style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }} 
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${paymentMethod === 'Credit' ? 'btn-primary' : 'btn-secondary'}`}
+                            style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }}
                             onClick={() => { setPaymentMethod('Credit'); removeKhataDiscount(); }}
                           >
                             <CreditCard size={14} /> Credit
                           </button>
-                          <button 
-                            type="button" 
-                            className={`btn btn-sm ${paymentMethod === 'Khata' ? 'btn-primary' : 'btn-secondary'}`} 
-                            style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }} 
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${paymentMethod === 'Khata' ? 'btn-primary' : 'btn-secondary'}`}
+                            style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }}
                             onClick={() => { setPaymentMethod('Khata'); fetchKhataCustomers(); }}
                           >
                             <BookOpen size={14} /> Khata
@@ -2873,9 +2829,9 @@ export default function POS() {
                           <div style={{ fontSize: 11, color: '#166534', background: '#ffffff', padding: '8px 10px', borderRadius: 6, border: '1px solid #bbf7d0' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #dcfce7', paddingBottom: 4 }}>
                               <div><strong>Linked Account:</strong> {selectedKhataCustomer.name} {selectedKhataCustomer.phone ? `(${selectedKhataCustomer.phone})` : ''}</div>
-                              <button 
-                                type="button" 
-                                className="btn btn-xs btn-secondary" 
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-secondary"
                                 style={{ padding: '1px 6px', fontSize: 10, color: '#b91c1c' }}
                                 onClick={() => handleSelectKhataCustomer(null)}
                               >
@@ -2888,11 +2844,11 @@ export default function POS() {
                                   <span style={{ fontWeight: 700, color: '#047857' }}>
                                     Discount: {calculatedDiscountDetails.rule_name || calculatedDiscountDetails.packageName || 'Khata Discount'}
                                   </span>
-                                  <span style={{ 
-                                    padding: '2px 6px', 
-                                    borderRadius: 4, 
-                                    fontSize: 10, 
-                                    fontWeight: 700, 
+                                  <span style={{
+                                    padding: '2px 6px',
+                                    borderRadius: 4,
+                                    fontSize: 10,
+                                    fontWeight: 700,
                                     color: calculatedDiscountDetails.overallDiscountType === 'Both' ? '#6b21a8' : calculatedDiscountDetails.overallDiscountType === 'Fixed Amount' ? '#047857' : '#1d4ed8',
                                     background: calculatedDiscountDetails.overallDiscountType === 'Both' ? '#f3e8ff' : calculatedDiscountDetails.overallDiscountType === 'Fixed Amount' ? '#d1fae5' : '#dbeafe'
                                   }}>
@@ -2941,26 +2897,26 @@ export default function POS() {
                             </label>
                             {parseFloat(receivedAmount || 0) > 0 && (
                               <span style={{ fontSize: 11, fontWeight: 'bold', color: (parseFloat(receivedAmount) - (total - (parseFloat(customerInfo.discount) || 0))) >= 0 ? '#137333' : '#c5221f' }}>
-                                {(parseFloat(receivedAmount) - (total - (parseFloat(customerInfo.discount) || 0))) >= 0 
-                                  ? `Change: ${CURRENCY}${(parseFloat(receivedAmount) - (total - (parseFloat(customerInfo.discount) || 0))).toFixed(2)}` 
+                                {(parseFloat(receivedAmount) - (total - (parseFloat(customerInfo.discount) || 0))) >= 0
+                                  ? `Change: ${CURRENCY}${(parseFloat(receivedAmount) - (total - (parseFloat(customerInfo.discount) || 0))).toFixed(2)}`
                                   : `Due: ${CURRENCY}${Math.abs(parseFloat(receivedAmount) - (total - (parseFloat(customerInfo.discount) || 0))).toFixed(2)}`
                                 }
                               </span>
                             )}
                           </div>
-                          <input 
-                            className="form-control" 
-                            type="number" 
-                            step="any" 
-                            placeholder={`e.g. ${Math.ceil(total - (parseFloat(customerInfo.discount) || 0))}`} 
-                            value={receivedAmount} 
-                            onChange={e => setReceivedAmount(e.target.value)} 
+                          <input
+                            className="form-control"
+                            type="number"
+                            step="any"
+                            placeholder={`e.g. ${Math.ceil(total - (parseFloat(customerInfo.discount) || 0))}`}
+                            value={receivedAmount}
+                            onChange={e => setReceivedAmount(e.target.value)}
                             style={{ padding: '4px 8px', fontSize: 13 }}
                           />
                           <div style={{ display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
-                            <button 
-                              type="button" 
-                              className="btn btn-xs btn-secondary" 
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-secondary"
                               style={{ padding: '1px 6px', fontSize: 10 }}
                               onClick={() => setReceivedAmount((total - (parseFloat(customerInfo.discount) || 0)).toFixed(0))}
                             >
@@ -2968,10 +2924,10 @@ export default function POS() {
                             </button>
                             {[500, 1000, 2000, 5000].map(val => (
                               val >= (total - (parseFloat(customerInfo.discount) || 0)) && (
-                                <button 
-                                  key={val} 
-                                  type="button" 
-                                  className="btn btn-xs btn-secondary" 
+                                <button
+                                  key={val}
+                                  type="button"
+                                  className="btn btn-xs btn-secondary"
                                   style={{ padding: '1px 6px', fontSize: 10 }}
                                   onClick={() => setReceivedAmount(val.toString())}
                                 >
@@ -2984,20 +2940,20 @@ export default function POS() {
                       </>
                     )}
                     <div style={{ display: 'flex', gap: 10 }}>
-                      <button 
-                        type="button" 
-                        className="btn btn-secondary" 
-                        style={{ flex: 1, fontSize: 14, padding: '10px 12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }} 
-                        onClick={() => submitOrder(paymentMethod, false)} 
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ flex: 1, fontSize: 14, padding: '10px 12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                        onClick={() => submitOrder(paymentMethod, false)}
                         disabled={processing}
                       >
                         {activeAction === 'place' ? 'Processing...' : (paymentMethod === 'Hold' ? <><ClipboardList size={16} /> Place Order</> : <><CheckCircle2 size={16} /> Pay & Settle</>)}
                       </button>
-                      <button 
-                        type="button" 
-                        className="btn btn-primary" 
-                        style={{ flex: 1.2, fontSize: 14, padding: '10px 12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }} 
-                        onClick={() => submitOrder(paymentMethod, true)} 
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ flex: 1.2, fontSize: 14, padding: '10px 12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                        onClick={() => submitOrder(paymentMethod, true)}
                         disabled={processing}
                       >
                         {activeAction === 'place_print' ? 'Placing & Printing...' : <><Printer size={16} /> Place & Print</>}
@@ -3068,7 +3024,7 @@ export default function POS() {
                 </div>
                 {orderToComplete.customer_name && <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Customer: {orderToComplete.customer_name}</div>}
               </div>
-              
+
               <label style={{ display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 'bold', color: 'var(--text-secondary)' }}>Payment Method:</label>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, marginBottom: 16 }}>
                 <button type="button" className={`btn btn-sm ${completePaymentMethod === 'Cash' ? 'btn-primary' : 'btn-secondary'}`} style={{ justifyContent: 'center', gap: 4, padding: '6px 4px', fontSize: 12 }} onClick={() => setCompletePaymentMethod('Cash')}>
@@ -3122,18 +3078,18 @@ export default function POS() {
                       </span>
                     )}
                   </div>
-                  <input 
-                    className="form-control" 
-                    type="number" 
-                    step="any" 
-                    placeholder={`e.g. ${Math.ceil(parseFloat(orderToComplete.grand_total))}`} 
-                    value={completeReceivedAmount} 
-                    onChange={e => setCompleteReceivedAmount(e.target.value)} 
+                  <input
+                    className="form-control"
+                    type="number"
+                    step="any"
+                    placeholder={`e.g. ${Math.ceil(parseFloat(orderToComplete.grand_total))}`}
+                    value={completeReceivedAmount}
+                    onChange={e => setCompleteReceivedAmount(e.target.value)}
                   />
                   <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-                    <button 
-                      type="button" 
-                      className="btn btn-xs btn-secondary" 
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-secondary"
                       style={{ padding: '2px 8px', fontSize: 11 }}
                       onClick={() => setCompleteReceivedAmount(parseFloat(orderToComplete.grand_total).toFixed(0))}
                     >
@@ -3141,10 +3097,10 @@ export default function POS() {
                     </button>
                     {[500, 1000, 2000, 5000].map(val => (
                       val >= parseFloat(orderToComplete.grand_total) && (
-                        <button 
-                          key={val} 
-                          type="button" 
-                          className="btn btn-xs btn-secondary" 
+                        <button
+                          key={val}
+                          type="button"
+                          className="btn btn-xs btn-secondary"
                           style={{ padding: '2px 8px', fontSize: 11 }}
                           onClick={() => setCompleteReceivedAmount(val.toString())}
                         >

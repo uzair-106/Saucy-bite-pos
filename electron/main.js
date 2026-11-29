@@ -12,7 +12,7 @@ try {
   if (fs.existsSync(envPath)) {
     require('dotenv').config({ path: envPath });
   }
-} catch (_) {}
+} catch (_) { }
 
 let mainWindow = null;
 let serverProcess = null;
@@ -117,6 +117,8 @@ function createMainWindow() {
 }
 
 // Silent 80mm thermal receipt printing via hidden BrowserWindow
+let activePrintLock = false;
+
 function setupPrinterIPC() {
   ipcMain.handle('printer:list', async () => {
     if (!mainWindow) return [];
@@ -124,19 +126,83 @@ function setupPrinterIPC() {
   });
 
   ipcMain.handle('printer:print-silent', async (_event, { html, deviceName = '', silent = true }) => {
+    if (activePrintLock) {
+      return { success: false, duplicateBlocked: true, error: 'A print job is already in progress.' };
+    }
+    activePrintLock = true;
+
+    const os = require('os');
+    const distDir = path.join(__dirname, '..', 'client', 'dist');
+
+    // Inline local/relative asset images as base64 data URIs so logo always renders reliably
+    let resolvedHtml = String(html || '');
+    resolvedHtml = resolvedHtml.replace(/(<img\b[^>]*\bsrc=["'])([^"']+)(["'][^>]*>)/gi, (full, pre, src, post) => {
+      try {
+        if (/^data:/i.test(src)) return full;
+        let filePath = '';
+        if (/^file:\/\//i.test(src)) {
+          filePath = decodeURIComponent(src.replace(/^file:\/\/\/?/i, '')).replace(/\//g, path.sep);
+        } else {
+          const cleanRel = src.replace(/^\.?\//, '').split('?')[0];
+          const candidate = path.join(distDir, cleanRel);
+          if (fs.existsSync(candidate)) filePath = candidate;
+        }
+        if (filePath && fs.existsSync(filePath)) {
+          const ext = path.extname(filePath).toLowerCase().replace('.', '') || 'png';
+          const mime = ext === 'svg' ? 'image/svg+xml' : `image/${ext === 'jpg' ? 'jpeg' : ext}`;
+          const b64 = fs.readFileSync(filePath).toString('base64');
+          return `${pre}data:${mime};base64,${b64}${post}`;
+        }
+      } catch (_) { }
+      return full;
+    });
+
+    const tmpPrintFile = path.join(os.tmpdir(), `saucybite-receipt-${Date.now()}.html`);
+    fs.writeFileSync(tmpPrintFile, resolvedHtml, 'utf8');
+
     return new Promise((resolve) => {
+      let settled = false;
       const printWin = new BrowserWindow({
         show: false,
         width: 302,
-        height: 600,
+        height: 640,
+        useContentSize: true,
         webPreferences: {
           contextIsolation: true,
           nodeIntegration: false
         }
       });
 
-      printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-      printWin.webContents.on('did-finish-load', () => {
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        activePrintLock = false;
+        clearTimeout(safetyTimer);
+        try { fs.unlinkSync(tmpPrintFile); } catch (_) { }
+        try { if (!printWin.isDestroyed()) printWin.close(); } catch (_) { }
+        resolve(result);
+      };
+
+      const safetyTimer = setTimeout(() => {
+        finish({ success: false, error: 'Print operation timed out.' });
+      }, 15000);
+
+      printWin.loadFile(tmpPrintFile);
+      printWin.webContents.once('did-finish-load', async () => {
+        try {
+          await printWin.webContents.executeJavaScript(`
+            Promise.all([
+              document.fonts ? document.fonts.ready : Promise.resolve(),
+              ...Array.from(document.images || []).map(img =>
+                img.complete
+                  ? Promise.resolve()
+                  : new Promise(r => { img.onload = r; img.onerror = r; setTimeout(r, 3000); })
+              )
+            ]).then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+          `);
+        } catch (_) { }
+
+        if (settled) return;
         printWin.webContents.print(
           {
             silent,
@@ -145,8 +211,7 @@ function setupPrinterIPC() {
             margins: { marginType: 'none' }
           },
           (success, failureReason) => {
-            printWin.close();
-            resolve({ success, error: failureReason || null });
+            finish({ success, error: failureReason || null });
           }
         );
       });
@@ -182,12 +247,12 @@ function stopLocalBackend() {
     serverProcess.once('exit', done);
     try {
       serverProcess.kill('SIGTERM');
-    } catch (_) {}
+    } catch (_) { }
     setTimeout(() => {
       if (!settled && process.platform === 'win32' && pid) {
         try {
           require('child_process').execFileSync('taskkill', ['/F', '/PID', String(pid), '/T'], { stdio: 'ignore' });
-        } catch (_) {}
+        } catch (_) { }
       }
       done();
     }, 1200);
@@ -223,7 +288,7 @@ function setupUpdater() {
         };
       }
     }
-  } catch (_) {}
+  } catch (_) { }
 
   // Explicitly configure GitHub Releases feed to ensure it always uses correct repo
   const ghToken = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
@@ -243,7 +308,7 @@ function setupUpdater() {
   const sendStatus = (payload) => {
     currentUpdateStatus = payload;
     if (mainWindow && !mainWindow.isDestroyed()) {
-      try { mainWindow.webContents.send('updater:status', payload); } catch (_) {}
+      try { mainWindow.webContents.send('updater:status', payload); } catch (_) { }
     }
   };
 
@@ -360,14 +425,14 @@ function setupUpdater() {
           }
           autoUpdater.quitAndInstall(true, true);
         } catch (qErr) {
-          try { if (fs.existsSync(pendingUpdatePath)) fs.unlinkSync(pendingUpdatePath); } catch (_) {}
+          try { if (fs.existsSync(pendingUpdatePath)) fs.unlinkSync(pendingUpdatePath); } catch (_) { }
           sendStatus({ state: 'error', stage: 'Installation Failed', error: formatUpdaterError(qErr) });
         }
       }, 450);
 
       return { success: true };
     } catch (err) {
-      try { if (fs.existsSync(pendingUpdatePath)) fs.unlinkSync(pendingUpdatePath); } catch (_) {}
+      try { if (fs.existsSync(pendingUpdatePath)) fs.unlinkSync(pendingUpdatePath); } catch (_) { }
       const friendly = formatUpdaterError(err);
       sendStatus({ state: 'error', stage: 'Installation Failed', error: friendly });
       return { success: false, error: friendly };

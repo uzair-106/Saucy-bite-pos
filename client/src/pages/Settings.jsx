@@ -22,12 +22,14 @@ import {
   Boxes,
   Database,
   Check,
-  Receipt
+  Receipt,
+  Smartphone
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import axios from 'axios'
 import { CURRENCY } from '../config'
 import PrintSlipSettings from './PrintSlipSettings'
+import MobileAccessPanel from '../components/MobileAccessPanel'
 import PrinterSettingsCard from '../components/PrinterSettingsCard'
 import DeveloperDesktopPanel from '../components/DeveloperDesktopPanel'
 
@@ -612,6 +614,14 @@ export default function Settings() {
               <Receipt size={18} /> Expenses &amp; Khata
             </button>
           )}
+          {isAdmin && (
+            <button 
+              className={`settings-nav-item ${activeTab === 'mobile_access' ? 'active' : ''}`}
+              onClick={() => setActiveTab('mobile_access')}
+            >
+              <Smartphone size={18} /> Mobile Device Access
+            </button>
+          )}
           {role === 'developer' && (
             <button 
               className={`settings-nav-item ${activeTab === 'developer' ? 'active' : ''}`}
@@ -634,6 +644,9 @@ export default function Settings() {
         <main className="settings-content">
           {activeTab === 'printer' && isAdmin && (
             <PrinterSettingsCard />
+          )}
+          {activeTab === 'mobile_access' && isAdmin && (
+            <MobileAccessPanel />
           )}
           {activeTab === 'print_slip' && role === 'developer' && (
             <div className="fade-in">
