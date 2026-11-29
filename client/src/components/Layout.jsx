@@ -223,7 +223,7 @@ export default function Layout() {
       try {
         const delayRes = await axios.get('/api/orders/delayed-alerts')
         if (Array.isArray(delayRes.data)) {
-          setDelayedAlerts(delayRes.data)
+          setDelayedAlerts(Array.isArray(delayRes.data) ? delayRes.data : [])
           
           delayRes.data.forEach(order => {
             const key = String(order.id)
@@ -261,7 +261,7 @@ export default function Layout() {
         try {
           const res = await axios.get('/api/stock/alerts')
           if (Array.isArray(res.data)) {
-            setAlerts(res.data)
+            setAlerts(Array.isArray(res.data) ? res.data : [])
             res.data.forEach(item => {
               const key = String(item.id)
               if (!notifiedStockIdsRef.current.has(key)) {
