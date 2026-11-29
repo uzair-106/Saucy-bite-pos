@@ -286,6 +286,7 @@ export default function DeveloperDesktopPanel() {
                   setConfirmOp(null)
                   if (op === 'pull') handlePullFromCloud()
                   else if (op === 'push') handlePushToCloud()
+                  else if (op === 'install_update') handleInstallAndRestart()
                 }}
               >
                 Confirm &amp; Proceed
@@ -726,7 +727,11 @@ export default function DeveloperDesktopPanel() {
                       type="button"
                       className={`btn btn-sm ${isInstallingUpdate ? 'btn-secondary' : 'btn-update-install-glow'}`}
                       disabled={isInstallingUpdate || updateInfo?.state === 'installing'}
-                      onClick={handleInstallAndRestart}
+                      onClick={() => setConfirmOp({
+                        type: 'install_update',
+                        title: `Install Update v${updateInfo.version}?`,
+                        message: `Active POS interactions will be locked while v${updateInfo.version} is prepared and installed. Approve the Windows UAC prompt when asked, and the POS will restart automatically.`
+                      })}
                     >
                       <RefreshCw size={14} className={isInstallingUpdate || updateInfo?.state === 'installing' ? 'spin' : ''} />{' '}
                       {isInstallingUpdate || updateInfo?.state === 'installing' ? 'Installing...' : `Install Update (v${updateInfo.version})`}

@@ -87,6 +87,7 @@ export default function Layout() {
   const { loadData } = usePOS()
   const navigate = useNavigate()
   const [isGlobalRefreshing, setIsGlobalRefreshing] = useState(false)
+  const [updateOverlay, setUpdateOverlay] = useState(null) // { state, stage, version, percent, step, error, previousVersion }
   const [alerts, setAlerts] = useState([])
   const [delayedAlerts, setDelayedAlerts] = useState([])
   const [toastAlerts, setToastAlerts] = useState([])
@@ -183,6 +184,24 @@ export default function Layout() {
       window.removeEventListener('order_placed', fetchLiveCount)
       if (es) es.close()
     }
+  }, [])
+
+  // Subscribe to Electron Auto-Updater installation & verification states globally
+  useEffect(() => {
+    if (!window.electronAPI?.isElectron) return;
+    window.electronAPI.getUpdateStatus?.().then((st) => {
+      if (st && (st.state === 'installing' || st.state === 'installed' || st.stage === 'Installation Failed')) {
+        setUpdateOverlay(st);
+      }
+    }).catch(() => {});
+
+    const unsub = window.electronAPI.onUpdateStatus?.((st) => {
+      if (!st) return;
+      if (st.state === 'installing' || st.state === 'installed' || st.stage === 'Installation Failed') {
+        setUpdateOverlay(st);
+      }
+    });
+    return () => { if (typeof unsub === 'function') unsub(); };
   }, [])
 
   const handleLogoClick = (e) => {
@@ -851,6 +870,103 @@ export default function Layout() {
           <Outlet />
         </main>
       </div>
+
+      {/* Global In-App Auto-Update Installation & Verification Overlay */}
+      {updateOverlay && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.58)',
+            backdropFilter: 'blur(4px)',
+            zIndex: 99999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+            pointerEvents: 'all'
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: 16,
+              padding: '26px 28px',
+              maxWidth: 440,
+              width: '100%',
+              boxShadow: '0 25px 60px rgba(15, 23, 42, 0.35)',
+              border: '1px solid #e2e8f0',
+              textAlign: 'center'
+            }}
+          >
+            {updateOverlay.state === 'installing' && (
+              <>
+                <div style={{ display: 'inline-flex', padding: 12, borderRadius: '50%', background: 'rgba(2, 132, 199, 0.1)', color: '#0284c7', marginBottom: 12 }}>
+                  <RefreshCw size={28} className="spin" />
+                </div>
+                <h3 style={{ margin: '0 0 4px', fontSize: 18, fontWeight: 800, color: '#0f172a' }}>
+                  Installing Update...
+                </h3>
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0284c7', marginBottom: 10 }}>
+                  {updateOverlay.stage || 'Preparing Update'} • Version v{updateOverlay.version}
+                </div>
+                <p style={{ margin: '0 0 14px', fontSize: 12.5, color: '#475569', lineHeight: 1.5 }}>
+                  {updateOverlay.step || 'POS interactions are temporarily locked while the update installs. Do not close the application.'}
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, fontWeight: 600, color: '#334155', marginBottom: 5 }}>
+                  <span>{updateOverlay.stage || 'Installing'}</span>
+                  <span>{updateOverlay.percent ?? 0}%</span>
+                </div>
+                <div style={{ width: '100%', height: 8, background: '#e2e8f0', borderRadius: 999, overflow: 'hidden' }}>
+                  <div style={{ width: `${updateOverlay.percent ?? 0}%`, height: '100%', background: 'linear-gradient(90deg, #0284c7, #16a34a)', transition: 'width 0.3s ease' }} />
+                </div>
+              </>
+            )}
+
+            {updateOverlay.state === 'installed' && (
+              <>
+                <div style={{ fontSize: 28, marginBottom: 8 }}>✅</div>
+                <h3 style={{ margin: '0 0 6px', fontSize: 18, fontWeight: 800, color: '#15803d' }}>
+                  Update Completed
+                </h3>
+                <p style={{ margin: '0 0 16px', fontSize: 13, color: '#475569', lineHeight: 1.5 }}>
+                  {BRAND_NAME} has been updated{updateOverlay.previousVersion ? ` from v${updateOverlay.previousVersion}` : ''} to <strong>v{updateOverlay.version}</strong>. All database records and settings are intact.
+                </p>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setUpdateOverlay(null)}>
+                  Continue to POS
+                </button>
+              </>
+            )}
+
+            {updateOverlay.state === 'error' && (
+              <>
+                <div style={{ display: 'inline-flex', padding: 12, borderRadius: '50%', background: 'rgba(220, 38, 38, 0.1)', color: '#dc2626', marginBottom: 10 }}>
+                  <AlertTriangle size={26} />
+                </div>
+                <h3 style={{ margin: '0 0 6px', fontSize: 18, fontWeight: 800, color: '#dc2626' }}>
+                  Installation Failed
+                </h3>
+                <p style={{ margin: '0 0 16px', fontSize: 12.5, color: '#475569', lineHeight: 1.5, wordBreak: 'break-word' }}>
+                  {updateOverlay.error || 'The update installer could not complete. Your existing POS data and downloaded update remain intact.'}
+                </p>
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={() => setUpdateOverlay(null)}>
+                    Unlock POS
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => window.electronAPI.installUpdate()}
+                  >
+                    <RefreshCw size={14} /> Retry Installation
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Real-time Order Delay Toast Notifications */}
       {toastAlerts.length > 0 && (

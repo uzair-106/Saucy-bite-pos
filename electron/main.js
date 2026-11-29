@@ -311,9 +311,18 @@ function setupUpdater() {
     try {
       if (!downloadedUpdateVersion || downloadedUpdateVersion === app.getVersion()) {
         const errMsg = 'No verified newer update is downloaded yet.';
-        sendStatus({ state: 'error', error: errMsg });
+        sendStatus({ state: 'error', stage: 'Installation Failed', error: errMsg });
         return { success: false, error: errMsg };
       }
+
+      sendStatus({
+        state: 'installing',
+        stage: 'Preparing Update',
+        version: downloadedUpdateVersion,
+        percent: 20,
+        step: `Preparing v${downloadedUpdateVersion} installer and verifying update package...`
+      });
+
       fs.writeFileSync(
         pendingUpdatePath,
         JSON.stringify({
@@ -323,23 +332,44 @@ function setupUpdater() {
         }),
         'utf8'
       );
-      sendStatus({ state: 'installing', version: downloadedUpdateVersion, percent: 25, step: 'Stopping local backend & database connections...' });
-      await stopLocalBackend();
-      sendStatus({ state: 'installing', version: downloadedUpdateVersion, percent: 65, step: 'Releasing application locks...' });
-      app.releaseSingleInstanceLock();
-      sendStatus({ state: 'installing', version: downloadedUpdateVersion, percent: 90, step: 'Launching installer & restarting...' });
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.removeAllListeners('close');
-        mainWindow.close();
-      }
-      setImmediate(() => {
-        autoUpdater.quitAndInstall(true, true);
+
+      sendStatus({
+        state: 'installing',
+        stage: 'Closing Active Operations',
+        version: downloadedUpdateVersion,
+        percent: 55,
+        step: 'Completing pending database operations and closing local backend...'
       });
+      await stopLocalBackend();
+      app.releaseSingleInstanceLock();
+
+      sendStatus({
+        state: 'installing',
+        stage: 'Installing Update',
+        version: downloadedUpdateVersion,
+        percent: 85,
+        step: 'Handing over to Windows Installer (approve UAC if prompted). POS will restart automatically...'
+      });
+
+      // Keep mainWindow open until quitAndInstall() itself exits Electron cleanly
+      // so window-all-closed never aborts installer spawning.
+      setTimeout(() => {
+        try {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.removeAllListeners('close');
+          }
+          autoUpdater.quitAndInstall(true, true);
+        } catch (qErr) {
+          try { if (fs.existsSync(pendingUpdatePath)) fs.unlinkSync(pendingUpdatePath); } catch (_) {}
+          sendStatus({ state: 'error', stage: 'Installation Failed', error: formatUpdaterError(qErr) });
+        }
+      }, 450);
+
       return { success: true };
     } catch (err) {
       try { if (fs.existsSync(pendingUpdatePath)) fs.unlinkSync(pendingUpdatePath); } catch (_) {}
       const friendly = formatUpdaterError(err);
-      sendStatus({ state: 'error', error: friendly });
+      sendStatus({ state: 'error', stage: 'Installation Failed', error: friendly });
       return { success: false, error: friendly };
     }
   });

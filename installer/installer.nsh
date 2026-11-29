@@ -14,10 +14,8 @@
   Var EnteredPassword
 
   !macro customInit
-    ; Ensure any running POS + backend child processes are completely terminated before replacing files
-    ExecWait 'taskkill /F /IM "Saucy Bite POS.exe" /T' $0
-    ExecWait 'taskkill /F /IM "Zivoxtech POS.exe" /T' $0
-    Sleep 1000
+    ; Allow Electron's quitAndInstall exit to release all file handles cleanly
+    Sleep 1200
 
     ; Preserve server/.env from either legacy Saucy Bite POS or existing Zivoxtech POS install
     IfFileExists "$PROGRAMFILES64\Saucy Bite POS\resources\app.asar.unpacked\server\.env" 0 +2
