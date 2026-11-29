@@ -393,7 +393,10 @@ export default function Layout() {
       if (user?.role?.toLowerCase() === 'developer') return true
       if (!item.roles) return true
       const currentRole = (user?.role || '').toLowerCase()
-      return item.roles.some(r => r.toLowerCase() === currentRole)
+      if (!Array.isArray(item.roles)) {
+        return typeof item.roles === 'string' ? item.roles.toLowerCase() === currentRole : true
+      }
+      return item.roles.some(r => String(r).toLowerCase() === currentRole)
     })
   })).filter(group => group.items.length > 0)
 
