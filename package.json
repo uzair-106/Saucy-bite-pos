@@ -1,6 +1,6 @@
 {
   "name": "pizza-shop-root",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "private": true,
   "main": "electron/main.js",
   "scripts": {
@@ -31,6 +31,7 @@
   "build": {
     "appId": "com.zivoxtech.pos",
     "productName": "Zivoxtech POS",
+    "compression": "normal",
     "directories": {
       "output": "dist-electron"
     },
@@ -39,6 +40,12 @@
       "client/dist/**/*",
       "server/**/*",
       "!server/.env",
+      "!server/node_modules/**/*",
+      "!dist-electron/**/*",
+      "!release/**/*",
+      "!.git/**/*",
+      "!installer/**/*",
+      "!scripts/**/*",
       "package.json"
     ],
     "asarUnpack": [

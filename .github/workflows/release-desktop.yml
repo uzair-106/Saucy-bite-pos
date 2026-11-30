@@ -2,12 +2,8 @@ name: Build and Release Desktop POS
 
 on:
   push:
-    branches:
-      - main
     tags:
       - "v*"
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -16,6 +12,7 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -26,28 +23,25 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Install root, client, and server dependencies
-        run: |
-          npm install
-          npm install --prefix client
-          npm install --prefix server
+      - name: Install root dependencies
+        run: npm install
+
+      - name: Install client dependencies
+        run: npm install --prefix client
+
+      - name: Install server dependencies
+        run: npm install --prefix server
 
       - name: Build React client
         run: npm run build:client
 
-      - name: Build Windows Installer & Update Metadata (latest.yml + blockmap)
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
+      - name: Build Windows Installer & Publish to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npx electron-builder --win --publish always
 
-      - name: Build Windows Installer (Artifact Only on Branch Push)
-        if: "!startsWith(github.ref, 'refs/tags/v') && github.event_name != 'release'"
-        run: npx electron-builder --win --publish never
-
-      - name: Upload Installer & Update Metadata Artifacts
+      - name: Upload Installer Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: saucy-bite-pos-windows
