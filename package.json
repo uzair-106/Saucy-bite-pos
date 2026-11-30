@@ -1,6 +1,6 @@
 {
   "name": "pizza-shop-root",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "private": true,
   "main": "electron/main.js",
   "scripts": {
@@ -40,7 +40,6 @@
       "client/dist/**/*",
       "server/**/*",
       "!server/.env",
-      "!server/node_modules/**/*",
       "!dist-electron/**/*",
       "!release/**/*",
       "!.git/**/*",
@@ -50,12 +49,6 @@
     ],
     "asarUnpack": [
       "server/**/*"
-    ],
-    "extraResources": [
-      {
-        "from": "server/node_modules",
-        "to": "app.asar.unpacked/server/node_modules"
-      }
     ],
     "win": {
       "signAndEditExecutable": false,
