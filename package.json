@@ -1,6 +1,6 @@
 {
   "name": "pizza-shop-root",
-  "version": "1.0.20",
+  "version": "1.0.21",
   "private": true,
   "main": "electron/main.js",
   "scripts": {
@@ -50,7 +50,8 @@
       "package.json"
     ],
     "asarUnpack": [
-      "server/**/*"
+      "server/**/*",
+      "client/dist/**/*"
     ],
     "extraResources": [
       {

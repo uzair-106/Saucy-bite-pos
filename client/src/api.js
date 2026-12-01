@@ -50,7 +50,7 @@ api.interceptors.response.use(response => response, error => {
         localStorage.removeItem('user')
         window.location.hash = '#/login?session_expired=true'
       }
-    } else if (window.location.pathname !== '/login') {
+    } else if (window.location.pathname !== '/login' && !window.location.pathname.startsWith('/mobile')) {
       localStorage.removeItem(STORAGE_TOKEN_KEY)
       localStorage.removeItem('user')
       window.location.href = '/login?session_expired=true'

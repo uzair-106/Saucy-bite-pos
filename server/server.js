@@ -145,8 +145,13 @@ app.get('/api/health', (req, res) => {
 // Serve built React frontend over LAN when running as Desktop Local Network Server
 const path = require('path');
 const fs = require('fs');
-const clientDistDir = path.join(__dirname, '..', 'client', 'dist');
-if (process.env.ELECTRON_DESKTOP === 'true' && fs.existsSync(clientDistDir)) {
+const clientDistCandidates = [
+  path.join(__dirname, '..', 'client', 'dist'),
+  path.join(__dirname, '..', '..', 'app.asar.unpacked', 'client', 'dist'),
+  path.join(__dirname, '..', '..', 'app.asar', 'client', 'dist')
+];
+const clientDistDir = clientDistCandidates.find((dir) => fs.existsSync(path.join(dir, 'index.html'))) || clientDistCandidates[0];
+if (process.env.ELECTRON_DESKTOP === 'true' && fs.existsSync(path.join(clientDistDir, 'index.html'))) {
   app.use(express.static(clientDistDir));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api/')) return next();
