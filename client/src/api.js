@@ -2,7 +2,13 @@ import axios from 'axios'
 import { STORAGE_TOKEN_KEY } from './branding'
 
 const isElectronFile = typeof window !== 'undefined' && (Boolean(window.electronAPI?.isElectron) || window.location.protocol === 'file:')
-const isLanWebHost = typeof window !== 'undefined' && !isElectronFile && !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname)
+const hostname = typeof window !== 'undefined' ? window.location.hostname : ''
+const isPrivateLanHost =
+  /^192\.168\.\d+\.\d+$/i.test(hostname) ||
+  /^10\.\d+\.\d+\.\d+$/i.test(hostname) ||
+  /^172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+$/i.test(hostname) ||
+  /\.local$/i.test(hostname)
+const isLanWebHost = typeof window !== 'undefined' && !isElectronFile && isPrivateLanHost
 
 const getInitialBaseUrl = () => {
   if (typeof window === 'undefined') return import.meta.env.VITE_API_URL || ''
@@ -61,7 +67,7 @@ api.interceptors.response.use(response => response, error => {
 
 export function resolveProductImage(url) {
   if (!url) return ''
-  const base = (typeof window !== 'undefined' && (window.electronAPI?.backendUrl || (isLanWebHost ? window.location.origin : ''))) || 'http://127.0.0.1:5000'
+  const base = (typeof window !== 'undefined' && (window.electronAPI?.backendUrl || (isLanWebHost ? window.location.origin : import.meta.env.VITE_API_URL || ''))) || 'http://127.0.0.1:5000'
   if ((isElectronFile || isLanWebHost) && (url.startsWith('/api/local-images/') || url.startsWith('/uploads/'))) {
     return `${base}${url}`
   }
