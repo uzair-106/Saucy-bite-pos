@@ -40,8 +40,10 @@
       "client/dist/**/*",
       "server/**/*",
       "!server/.env",
+      "!server/node_modules/**/*",
       "!dist-electron/**/*",
       "!release/**/*",
+      "!Desktop softwere/**/*",
       "!.git/**/*",
       "!installer/**/*",
       "!scripts/**/*",
@@ -49,6 +51,12 @@
     ],
     "asarUnpack": [
       "server/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "server/node_modules",
+        "to": "app.asar.unpacked/server/node_modules"
+      }
     ],
     "win": {
       "signAndEditExecutable": false,
