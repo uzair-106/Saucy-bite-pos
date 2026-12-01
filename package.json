@@ -1,6 +1,6 @@
 {
   "name": "pizza-shop-root",
-  "version": "1.0.15",
+  "version": "1.0.16",
   "private": true,
   "main": "electron/main.js",
   "scripts": {
@@ -81,7 +81,8 @@
       {
         "provider": "github",
         "owner": "uzair-106",
-        "repo": "Saucy-bite-pos"
+        "repo": "Saucy-bite-pos",
+        "releaseType": "release"
       }
     ]
   }
