@@ -448,6 +448,28 @@ function setupUpdater() {
   // Explicitly configure GitHub Releases feed to ensure it always uses correct repo
   const ghToken = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
   try {
+    const packagedUpdateYml = path.join(process.resourcesPath || '', 'app-update.yml');
+    if (app.isPackaged && !fs.existsSync(packagedUpdateYml)) {
+      const fallbackUpdateYml = path.join(app.getPath('userData'), 'app-update.yml');
+      fs.writeFileSync(
+        fallbackUpdateYml,
+        [
+          'provider: github',
+          'owner: uzair-106',
+          'repo: Saucy-bite-pos',
+          'releaseType: release',
+          'updaterCacheDirName: pizza-shop-root-updater',
+          ''
+        ].join('\n'),
+        'utf8'
+      );
+      autoUpdater.updateConfigPath = fallbackUpdateYml;
+      console.log('[Updater] Created fallback app-update.yml at:', fallbackUpdateYml);
+    }
+  } catch (cfgErr) {
+    console.warn('[Updater] app-update.yml fallback warning:', cfgErr.message);
+  }
+  try {
     autoUpdater.setFeedURL({
       provider: 'github',
       owner: 'uzair-106',

@@ -63,6 +63,24 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npx electron-builder --win --dir
 
+      - name: Ensure resources\app-update.yml exists
+        shell: pwsh
+        run: |
+          $updateYmlPath = "dist-electron\win-unpacked\resources\app-update.yml"
+          if (-not (Test-Path $updateYmlPath)) {
+            $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+            $pub = $pkg.build.publish[0]
+            $yaml = @(
+              "provider: $($pub.provider)"
+              "owner: $($pub.owner)"
+              "repo: $($pub.repo)"
+              "releaseType: $($pub.releaseType)"
+              "updaterCacheDirName: $($pkg.name)-updater"
+            ) -join "`n"
+            Set-Content -Path $updateYmlPath -Value $yaml -Encoding UTF8
+          }
+          Get-Content $updateYmlPath
+
       - name: Pre-pack NSIS archive with native 7-Zip
         shell: pwsh
         run: |
