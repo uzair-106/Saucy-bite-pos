@@ -405,6 +405,10 @@ export default function MobilePOS() {
               type="text"
               className="form-control"
               placeholder="Username or Email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              autoComplete="username"
               required
               value={loginForm.usernameOrEmail}
               onChange={e => setLoginForm({ ...loginForm, usernameOrEmail: e.target.value })}

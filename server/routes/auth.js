@@ -25,12 +25,13 @@ function generateOTP() {
 // POST /api/auth/login
 // -------------------------------------------------------------
 router.post('/login', async (req, res) => {
-  const { usernameOrEmail, password } = req.body;
+  const identifier = String(req.body?.usernameOrEmail || '').trim();
+  const password = String(req.body?.password || '');
 
   try {
     const result = await pool.query(
-      'SELECT * FROM users WHERE username = $1 OR email = $1',
-      [usernameOrEmail]
+      'SELECT * FROM users WHERE LOWER(TRIM(username)) = LOWER($1) OR LOWER(TRIM(email)) = LOWER($1)',
+      [identifier]
     );
 
     const user = result.rows[0];
