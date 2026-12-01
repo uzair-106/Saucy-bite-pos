@@ -12,7 +12,7 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -41,13 +41,29 @@ jobs:
       - name: Build React client
         run: npm run build:client
 
+      - name: Package unpacked Electron app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx electron-builder --win --dir
+
+      - name: Pre-pack NSIS archive with native 7-Zip
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          $sevenZip = if (Test-Path "C:\Program Files\7-Zip\7z.exe") { "C:\Program Files\7-Zip\7z.exe" } else { "$PWD\node_modules\7zip-bin\win\x64\7za.exe" }
+          Write-Host "Using 7-Zip: $sevenZip for v$ver"
+          Push-Location dist-electron\win-unpacked
+          & $sevenZip a -bd -y -mx=5 -md=1m -mmt=2 -mtc=off -ms=off -mtm=off -mta=off "..\pizza-shop-root-$ver-x64.nsis.7z" .
+          if ($LASTEXITCODE -ne 0) { throw "7-Zip failed with exit code $LASTEXITCODE" }
+          Pop-Location
+
       - name: Build Windows Installer & Publish to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: false
-          ELECTRON_BUILDER_COMPRESSION_LEVEL: "5"
-          DEBUG: electron-builder
-        run: npx electron-builder --win --publish always
+          DEBUG: electron-builder:nsis
+        run: npx electron-builder --win --prepackaged dist-electron\win-unpacked --publish always
 
       - name: Upload Installer Artifacts
         uses: actions/upload-artifact@v4
