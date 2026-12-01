@@ -5,9 +5,11 @@ function getLanIPv4Addresses() {
   const nets = os.networkInterfaces();
   const addrs = [];
   for (const name of Object.keys(nets)) {
+    // Skip common virtual/loopback adapters
+    if (/virtual|vmware|vbox|vethernet|wsl|hyper-v|bluetooth/i.test(name)) continue;
     for (const net of nets[name] || []) {
       const familyV4 = net.family === 'IPv4' || net.family === 4;
-      if (familyV4 && !net.internal) {
+      if (familyV4 && !net.internal && !net.address.startsWith('169.254.')) {
         addrs.push({
           iface: name,
           address: net.address,

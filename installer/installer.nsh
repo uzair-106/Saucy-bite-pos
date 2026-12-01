@@ -88,6 +88,12 @@
   Delete "$TEMP\zivoxtech-server.env.bak"
   Delete "$TEMP\saucybite-server.env.bak"
 
+  ; Allow Mobile Device Access (LAN / Wi-Fi) through Windows Firewall on port 5000 & mDNS 5353
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Zivoxtech POS Mobile LAN"'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="Zivoxtech POS Mobile LAN" dir=in action=allow protocol=TCP localport=5000 profile=any'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Zivoxtech POS mDNS"'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="Zivoxtech POS mDNS" dir=in action=allow protocol=UDP localport=5353 profile=any'
+
   ; Ensure Start Menu & Desktop shortcuts point to the updated executable
   CreateShortCut "$DESKTOP\Zivoxtech POS.lnk" "$INSTDIR\Zivoxtech POS.exe"
   CreateShortCut "$SMPROGRAMS\Zivoxtech POS.lnk" "$INSTDIR\Zivoxtech POS.exe"
