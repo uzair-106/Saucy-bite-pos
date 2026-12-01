@@ -33,10 +33,27 @@ jobs:
         run: npm install
 
       - name: Install client dependencies
-        run: npm install --prefix client
+        working-directory: client
+        run: npm install
 
       - name: Install server dependencies
-        run: npm install --prefix server
+        working-directory: server
+        run: npm install --omit=dev
+
+      - name: Remove any circular npm symlinks/junctions
+        shell: pwsh
+        run: |
+          foreach ($dir in @("node_modules", "client\node_modules", "server\node_modules")) {
+            if (Test-Path $dir) {
+              Get-ChildItem -Path $dir -Force -ErrorAction SilentlyContinue | Where-Object {
+                ($_.Attributes -match "ReparsePoint") -or ($_.Name -eq "pizza-shop-root")
+              } | ForEach-Object {
+                Write-Host "Removing circular link: $($_.FullName)"
+                cmd /c rmdir "$($_.FullName)" 2>$null
+                if (Test-Path $_.FullName) { Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue }
+              }
+            }
+          }
 
       - name: Build React client
         run: npm run build:client
@@ -46,7 +63,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npx electron-builder --win --dir
 
-      - name: Pre-pack NSIS archive (store mode with timeout)
+      - name: Pre-pack NSIS archive with native 7-Zip
         shell: pwsh
         run: |
           $pkg = Get-Content package.json -Raw | ConvertFrom-Json
@@ -57,14 +74,12 @@ jobs:
           $outLog = "$PWD\dist-electron\7z-out.log"
           $errLog = "$PWD\dist-electron\7z-err.log"
           Push-Location dist-electron\win-unpacked
-          $p = Start-Process -FilePath $sevenZip -ArgumentList @("a","-bd","-y","-bb1","-mm=Copy","-mtc=off","-ms=off","-mtm=off","-mta=off","..\pizza-shop-root-$ver-x64.nsis.7z",".") -NoNewWindow -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+          $p = Start-Process -FilePath $sevenZip -ArgumentList @("a","-bd","-y","-mx=5","-md=1m","-mmt=2","-mtc=off","-ms=off","-mtm=off","-mta=off","..\pizza-shop-root-$ver-x64.nsis.7z",".") -NoNewWindow -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
           $finished = $p.WaitForExit(180000)
           Pop-Location
           if (-not $finished) {
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            Write-Host "=== 7z STDOUT TAIL ==="
             Get-Content $outLog -Tail 40 -ErrorAction SilentlyContinue
-            Write-Host "=== 7z STDERR TAIL ==="
             Get-Content $errLog -Tail 40 -ErrorAction SilentlyContinue
             throw "7-Zip timed out after 180s"
           }
@@ -80,7 +95,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: false
-          DEBUG: electron-builder:nsis
         run: npx electron-builder --win --prepackaged dist-electron\win-unpacked --publish always
 
       - name: Upload Installer Artifacts
