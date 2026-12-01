@@ -708,8 +708,8 @@ export default function DeveloperDesktopPanel() {
                   </div>
                   <div style={{ fontSize: 11, marginTop: 2 }}>
                     {updateInfo?.state === 'installing' || isInstallingUpdate
-                      ? (updateInfo?.step || 'Closing backend & launching installer. Approve Windows UAC if prompted...')
-                      : `Download verified. Click Install Update to close the app, approve Windows UAC, install v${updateInfo.version}, and restart automatically.`}
+                      ? (updateInfo?.step || 'Closing POS & launching live installer progress window...')
+                      : `Download verified. Click Install & Restart to close the app, monitor live installation progress, install v${updateInfo.version}, and restart automatically.`}
                   </div>
                   {(updateInfo?.state === 'installing' || isInstallingUpdate) && (
                     <div style={{ marginTop: 8 }}>
@@ -729,12 +729,12 @@ export default function DeveloperDesktopPanel() {
                       disabled={isInstallingUpdate || updateInfo?.state === 'installing'}
                       onClick={() => setConfirmOp({
                         type: 'install_update',
-                        title: `Install Update v${updateInfo.version}?`,
-                        message: `Active POS interactions will be locked while v${updateInfo.version} is prepared and installed. Approve the Windows UAC prompt when asked, and the POS will restart automatically.`
+                        title: `Install & Restart (v${updateInfo.version})?`,
+                        message: `The POS will close and a small installation progress window will track v${updateInfo.version} until it completes and restarts automatically.`
                       })}
                     >
                       <RefreshCw size={14} className={isInstallingUpdate || updateInfo?.state === 'installing' ? 'spin' : ''} />{' '}
-                      {isInstallingUpdate || updateInfo?.state === 'installing' ? 'Installing...' : `Install Update (v${updateInfo.version})`}
+                      {isInstallingUpdate || updateInfo?.state === 'installing' ? 'Installing & Restarting...' : `Install & Restart (v${updateInfo.version})`}
                     </button>
                   </div>
                 </div>

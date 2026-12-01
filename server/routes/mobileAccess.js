@@ -22,7 +22,51 @@ function isPrivateIp(ip = '') {
   );
 }
 
+async function ensureMobileTables() {
+  try {
+    await pool.query(`CREATE EXTENSION IF NOT EXISTS pgcrypto;`).catch(() => {});
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS system_settings (
+        key VARCHAR(100) PRIMARY KEY,
+        value JSONB NOT NULL,
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS mobile_pairing_tokens (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        token_hash TEXT UNIQUE NOT NULL,
+        created_by INTEGER,
+        expires_at TIMESTAMPTZ NOT NULL,
+        revoked BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS mobile_devices (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        device_name VARCHAR(120) NOT NULL,
+        device_type VARCHAR(60) DEFAULT 'Mobile Browser',
+        device_secret_hash TEXT NOT NULL,
+        assigned_user_id INTEGER,
+        assigned_username VARCHAR(100),
+        assigned_role VARCHAR(50),
+        ip_address VARCHAR(64),
+        printer_config JSONB DEFAULT '{}'::jsonb,
+        status VARCHAR(30) DEFAULT 'paired',
+        is_connected BOOLEAN DEFAULT FALSE,
+        last_active_at TIMESTAMPTZ DEFAULT NOW(),
+        paired_at TIMESTAMPTZ DEFAULT NOW(),
+        revoked_at TIMESTAMPTZ
+      )
+    `);
+  } catch (err) {
+    console.warn('[MobileAccess] ensureMobileTables warning:', err.message);
+  }
+}
+
 async function getMobileConfig() {
+  await ensureMobileTables();
   const res = await pool.query("SELECT value FROM system_settings WHERE key = 'mobile_access_config'");
   const defaults = {
     enabled: false,

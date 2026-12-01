@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
-const { fork } = require('child_process');
+const os = require('os');
+const { fork, spawn } = require('child_process');
 const http = require('http');
 const fs = require('fs');
 const { autoUpdater } = require('electron-updater');
@@ -259,6 +260,160 @@ function stopLocalBackend() {
   });
 }
 
+function launchExternalInstallProgressWindow(targetVersion) {
+  if (process.platform !== 'win32') return;
+  try {
+    const scriptPath = path.join(os.tmpdir(), 'zivoxtech-updater-progress.ps1');
+    const psContent = `param([string]$Version = "1.0.0", [int]$OldPid = 0)
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+$form = New-Object System.Windows.Forms.Form
+$form.Text = "Zivoxtech POS Updater"
+$form.Size = New-Object System.Drawing.Size(440, 175)
+$form.StartPosition = "CenterScreen"
+$form.FormBorderStyle = "FixedDialog"
+$form.MaximizeBox = $false
+$form.MinimizeBox = $false
+$form.ControlBox = $false
+$form.TopMost = $true
+$form.BackColor = [System.Drawing.Color]::White
+
+$title = New-Object System.Windows.Forms.Label
+$title.Text = "Installing Zivoxtech POS v$Version..."
+$title.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
+$title.ForeColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
+$title.Location = New-Object System.Drawing.Point(20, 18)
+$title.Size = New-Object System.Drawing.Size(390, 24)
+$form.Controls.Add($title)
+
+$statusLbl = New-Object System.Windows.Forms.Label
+$statusLbl.Text = "Closing POS and starting Windows installer..."
+$statusLbl.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+$statusLbl.ForeColor = [System.Drawing.Color]::FromArgb(71, 85, 105)
+$statusLbl.Location = New-Object System.Drawing.Point(20, 48)
+$statusLbl.Size = New-Object System.Drawing.Size(315, 20)
+$form.Controls.Add($statusLbl)
+
+$pctLbl = New-Object System.Windows.Forms.Label
+$pctLbl.Text = "10%"
+$pctLbl.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$pctLbl.ForeColor = [System.Drawing.Color]::FromArgb(22, 163, 74)
+$pctLbl.TextAlign = "TopRight"
+$pctLbl.Location = New-Object System.Drawing.Point(340, 48)
+$pctLbl.Size = New-Object System.Drawing.Size(70, 20)
+$form.Controls.Add($pctLbl)
+
+$bar = New-Object System.Windows.Forms.ProgressBar
+$bar.Location = New-Object System.Drawing.Point(20, 76)
+$bar.Size = New-Object System.Drawing.Size(390, 18)
+$bar.Minimum = 0
+$bar.Maximum = 100
+$bar.Value = 10
+$form.Controls.Add($bar)
+
+$hint = New-Object System.Windows.Forms.Label
+$hint.Text = "Please wait - Zivoxtech POS will restart automatically once complete."
+$hint.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+$hint.ForeColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
+$hint.Location = New-Object System.Drawing.Point(20, 106)
+$hint.Size = New-Object System.Drawing.Size(390, 20)
+$form.Controls.Add($hint)
+
+$script:pct = 10
+$script:ticks = 0
+$script:sawInstaller = $false
+$script:completing = $false
+
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 300
+$timer.Add_Tick({
+  $script:ticks++
+  if ($script:completing) { return }
+
+  $oldRunning = $false
+  if ($OldPid -gt 0) {
+    $oldRunning = $null -ne (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)
+  }
+
+  $installer = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.ProcessName -match 'ZivoxtechPOS-Setup|SaucyBitePOS-Setup|^Au_'
+  }
+  if ($installer) { $script:sawInstaller = $true }
+
+  $newPos = Get-Process -Name "Zivoxtech POS" -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $OldPid }
+
+  if ($newPos) {
+    $script:completing = $true
+    $bar.Value = 100
+    $pctLbl.Text = "100%"
+    $statusLbl.Text = "Update complete! Launching Zivoxtech POS..."
+    $form.Refresh()
+    Start-Sleep -Milliseconds 900
+    $timer.Stop()
+    $form.Close()
+    return
+  }
+
+  if ($oldRunning) {
+    $script:pct = [Math]::Min(18, $script:pct + 2)
+    $statusLbl.Text = "Closing active POS session..."
+  } elseif ($installer) {
+    $script:pct = [Math]::Min(92, $script:pct + 2)
+    if ($script:pct -lt 45) {
+      $statusLbl.Text = "Preparing installation files..."
+    } elseif ($script:pct -lt 75) {
+      $statusLbl.Text = "Installing Zivoxtech POS v$Version..."
+    } else {
+      $statusLbl.Text = "Finalizing installation & shortcuts..."
+    }
+  } elseif ($script:sawInstaller) {
+    $script:pct = [Math]::Min(97, $script:pct + 3)
+    $statusLbl.Text = "Starting updated Zivoxtech POS v$Version..."
+    if ($script:ticks -gt 60 -and $script:pct -ge 97) {
+      $timer.Stop()
+      $form.Close()
+      return
+    }
+  } else {
+    $script:pct = [Math]::Min(35, $script:pct + 1)
+    $statusLbl.Text = "Waiting for Windows installer (approve UAC if prompted)..."
+  }
+
+  if ($script:ticks -gt 450) {
+    $timer.Stop()
+    $form.Close()
+    return
+  }
+
+  $bar.Value = [Math]::Max(0, [Math]::Min(100, $script:pct))
+  $pctLbl.Text = "$($bar.Value)%"
+})
+$timer.Start()
+[void]$form.ShowDialog()
+Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue
+`;
+    fs.writeFileSync(scriptPath, psContent, 'utf8');
+    const child = spawn('powershell.exe', [
+      '-NoProfile',
+      '-ExecutionPolicy', 'Bypass',
+      '-WindowStyle', 'Hidden',
+      '-STA',
+      '-File', scriptPath,
+      '-Version', String(targetVersion || ''),
+      '-OldPid', String(process.pid)
+    ], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true
+    });
+    child.unref();
+  } catch (err) {
+    console.warn('[Updater] Progress window launch failed:', err.message);
+  }
+}
+
 function setupUpdater() {
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
@@ -413,8 +568,10 @@ function setupUpdater() {
         stage: 'Installing Update',
         version: downloadedUpdateVersion,
         percent: 85,
-        step: 'Handing over to Windows Installer (approve UAC if prompted). POS will restart automatically...'
+        step: 'Launching live installation progress window and restarting POS...'
       });
+
+      launchExternalInstallProgressWindow(downloadedUpdateVersion);
 
       // Keep mainWindow open until quitAndInstall() itself exits Electron cleanly
       // so window-all-closed never aborts installer spawning.
