@@ -12,7 +12,7 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -46,17 +46,35 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npx electron-builder --win --dir
 
-      - name: Pre-pack NSIS archive with native 7-Zip
+      - name: Pre-pack NSIS archive (store mode with timeout)
         shell: pwsh
         run: |
           $pkg = Get-Content package.json -Raw | ConvertFrom-Json
           $ver = $pkg.version
           $sevenZip = if (Test-Path "C:\Program Files\7-Zip\7z.exe") { "C:\Program Files\7-Zip\7z.exe" } else { "$PWD\node_modules\7zip-bin\win\x64\7za.exe" }
-          Write-Host "Using 7-Zip: $sevenZip for v$ver"
+          $stats = Get-ChildItem "dist-electron\win-unpacked" -Recurse -File | Measure-Object -Property Length -Sum
+          Write-Host "Using 7-Zip: $sevenZip for v$ver | Files: $($stats.Count) | MB: $([math]::Round($stats.Sum / 1MB, 2))"
+          $outLog = "$PWD\dist-electron\7z-out.log"
+          $errLog = "$PWD\dist-electron\7z-err.log"
           Push-Location dist-electron\win-unpacked
-          & $sevenZip a -bd -y -mx=5 -md=1m -mmt=2 -mtc=off -ms=off -mtm=off -mta=off "..\pizza-shop-root-$ver-x64.nsis.7z" .
-          if ($LASTEXITCODE -ne 0) { throw "7-Zip failed with exit code $LASTEXITCODE" }
+          $p = Start-Process -FilePath $sevenZip -ArgumentList @("a","-bd","-y","-bb1","-mm=Copy","-mtc=off","-ms=off","-mtm=off","-mta=off","..\pizza-shop-root-$ver-x64.nsis.7z",".") -NoNewWindow -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+          $finished = $p.WaitForExit(180000)
           Pop-Location
+          if (-not $finished) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Write-Host "=== 7z STDOUT TAIL ==="
+            Get-Content $outLog -Tail 40 -ErrorAction SilentlyContinue
+            Write-Host "=== 7z STDERR TAIL ==="
+            Get-Content $errLog -Tail 40 -ErrorAction SilentlyContinue
+            throw "7-Zip timed out after 180s"
+          }
+          if ($p.ExitCode -ne 0) {
+            Get-Content $outLog -Tail 40 -ErrorAction SilentlyContinue
+            Get-Content $errLog -Tail 40 -ErrorAction SilentlyContinue
+            throw "7-Zip failed with exit code $($p.ExitCode)"
+          }
+          Remove-Item $outLog, $errLog -Force -ErrorAction SilentlyContinue
+          Get-Item "dist-electron\pizza-shop-root-$ver-x64.nsis.7z" | Select-Object Name, Length
 
       - name: Build Windows Installer & Publish to GitHub Release
         env:
