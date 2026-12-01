@@ -260,18 +260,23 @@ function stopLocalBackend() {
   });
 }
 
-function launchExternalInstallProgressWindow(targetVersion) {
-  if (process.platform !== 'win32') return;
+function launchExternalInstallProgressWindow(targetVersion, installerExePath, installDir) {
+  if (process.platform !== 'win32') return false;
   try {
     const scriptPath = path.join(os.tmpdir(), 'zivoxtech-updater-progress.ps1');
-    const psContent = `param([string]$Version = "1.0.0", [int]$OldPid = 0)
+    const psContent = `param(
+  [string]$Version = "1.0.0",
+  [int]$OldPid = 0,
+  [string]$InstallerPath = "",
+  [string]$InstallDir = ""
+)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "Zivoxtech POS Updater"
-$form.Size = New-Object System.Drawing.Size(440, 175)
+$form.Size = New-Object System.Drawing.Size(450, 185)
 $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = "FixedDialog"
 $form.MaximizeBox = $false
@@ -285,46 +290,55 @@ $title.Text = "Installing Zivoxtech POS v$Version..."
 $title.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
 $title.ForeColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
 $title.Location = New-Object System.Drawing.Point(20, 18)
-$title.Size = New-Object System.Drawing.Size(390, 24)
+$title.Size = New-Object System.Drawing.Size(400, 24)
 $form.Controls.Add($title)
 
 $statusLbl = New-Object System.Windows.Forms.Label
-$statusLbl.Text = "Closing POS and starting Windows installer..."
+$statusLbl.Text = "Closing active POS session..."
 $statusLbl.Font = New-Object System.Drawing.Font("Segoe UI", 9)
 $statusLbl.ForeColor = [System.Drawing.Color]::FromArgb(71, 85, 105)
-$statusLbl.Location = New-Object System.Drawing.Point(20, 48)
-$statusLbl.Size = New-Object System.Drawing.Size(315, 20)
+$statusLbl.Location = New-Object System.Drawing.Point(20, 50)
+$statusLbl.Size = New-Object System.Drawing.Size(325, 20)
 $form.Controls.Add($statusLbl)
 
 $pctLbl = New-Object System.Windows.Forms.Label
 $pctLbl.Text = "10%"
-$pctLbl.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$pctLbl.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
 $pctLbl.ForeColor = [System.Drawing.Color]::FromArgb(22, 163, 74)
 $pctLbl.TextAlign = "TopRight"
-$pctLbl.Location = New-Object System.Drawing.Point(340, 48)
+$pctLbl.Location = New-Object System.Drawing.Point(350, 50)
 $pctLbl.Size = New-Object System.Drawing.Size(70, 20)
 $form.Controls.Add($pctLbl)
 
 $bar = New-Object System.Windows.Forms.ProgressBar
-$bar.Location = New-Object System.Drawing.Point(20, 76)
-$bar.Size = New-Object System.Drawing.Size(390, 18)
+$bar.Location = New-Object System.Drawing.Point(20, 78)
+$bar.Size = New-Object System.Drawing.Size(400, 20)
 $bar.Minimum = 0
 $bar.Maximum = 100
 $bar.Value = 10
 $form.Controls.Add($bar)
 
 $hint = New-Object System.Windows.Forms.Label
-$hint.Text = "Please wait - Zivoxtech POS will restart automatically once complete."
+$hint.Text = "Please wait - Zivoxtech POS will restart automatically when finished."
 $hint.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
 $hint.ForeColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
-$hint.Location = New-Object System.Drawing.Point(20, 106)
-$hint.Size = New-Object System.Drawing.Size(390, 20)
+$hint.Location = New-Object System.Drawing.Point(20, 112)
+$hint.Size = New-Object System.Drawing.Size(400, 20)
 $form.Controls.Add($hint)
 
 $script:pct = 10
 $script:ticks = 0
-$script:sawInstaller = $false
+$script:stage = "waiting_close"
+$script:installerProc = $null
+$script:relaunchTriggered = $false
 $script:completing = $false
+
+$relaunchPos = {
+  $exePath = Join-Path $InstallDir "Zivoxtech POS.exe"
+  if (Test-Path $exePath) {
+    Start-Process "explorer.exe" -ArgumentList ('"' + $exePath + '"') | Out-Null
+  }
+}
 
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 300
@@ -332,53 +346,92 @@ $timer.Add_Tick({
   $script:ticks++
   if ($script:completing) { return }
 
-  $oldRunning = $false
-  if ($OldPid -gt 0) {
-    $oldRunning = $null -ne (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)
-  }
-
-  $installer = Get-Process -ErrorAction SilentlyContinue | Where-Object {
-    $_.ProcessName -match 'ZivoxtechPOS-Setup|SaucyBitePOS-Setup|^Au_'
-  }
-  if ($installer) { $script:sawInstaller = $true }
-
-  $newPos = Get-Process -Name "Zivoxtech POS" -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $OldPid }
-
-  if ($newPos) {
-    $script:completing = $true
-    $bar.Value = 100
-    $pctLbl.Text = "100%"
-    $statusLbl.Text = "Update complete! Launching Zivoxtech POS..."
-    $form.Refresh()
-    Start-Sleep -Milliseconds 900
-    $timer.Stop()
-    $form.Close()
-    return
-  }
-
-  if ($oldRunning) {
-    $script:pct = [Math]::Min(18, $script:pct + 2)
-    $statusLbl.Text = "Closing active POS session..."
-  } elseif ($installer) {
-    $script:pct = [Math]::Min(92, $script:pct + 2)
-    if ($script:pct -lt 45) {
-      $statusLbl.Text = "Preparing installation files..."
-    } elseif ($script:pct -lt 75) {
-      $statusLbl.Text = "Installing Zivoxtech POS v$Version..."
-    } else {
-      $statusLbl.Text = "Finalizing installation & shortcuts..."
+  if ($script:stage -eq "waiting_close") {
+    $oldRunning = $false
+    if ($OldPid -gt 0) {
+      $oldRunning = $null -ne (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)
     }
-  } elseif ($script:sawInstaller) {
-    $script:pct = [Math]::Min(97, $script:pct + 3)
-    $statusLbl.Text = "Starting updated Zivoxtech POS v$Version..."
-    if ($script:ticks -gt 60 -and $script:pct -ge 97) {
+    if ($oldRunning -and $script:ticks -lt 25) {
+      $script:pct = [Math]::Min(18, $script:pct + 2)
+      $statusLbl.Text = "Closing active POS session..."
+    } else {
+      $script:pct = 20
+      $statusLbl.Text = "Launching Windows installer (approve UAC if asked)..."
+      $bar.Value = 20
+      $pctLbl.Text = "20%"
+      $form.Refresh()
+      if ($InstallerPath -and (Test-Path $InstallerPath)) {
+        try {
+          $script:installerProc = Start-Process -FilePath $InstallerPath -ArgumentList @("/S", "--updated", "--force-run") -Verb RunAs -PassThru
+          $script:stage = "installing"
+        } catch {
+          $script:completing = $true
+          $statusLbl.Text = "UAC cancelled or blocked - reopening POS..."
+          $form.Refresh()
+          & $relaunchPos
+          Start-Sleep -Milliseconds 1500
+          $timer.Stop()
+          $form.Close()
+          return
+        }
+      } else {
+        $script:stage = "watching_external"
+      }
+    }
+  } elseif ($script:stage -eq "installing") {
+    if ($script:installerProc -and (-not $script:installerProc.HasExited)) {
+      $script:pct = [Math]::Min(90, $script:pct + 2)
+      if ($script:pct -lt 45) {
+        $statusLbl.Text = "Extracting Zivoxtech POS v$Version..."
+      } elseif ($script:pct -lt 75) {
+        $statusLbl.Text = "Installing Zivoxtech POS v$Version..."
+      } else {
+        $statusLbl.Text = "Configuring firewall & shortcuts..."
+      }
+    } else {
+      $exitCode = if ($script:installerProc) { $script:installerProc.ExitCode } else { 0 }
+      $script:stage = "finishing"
+      $script:pct = 94
+      if ($exitCode -ne 0) {
+        $statusLbl.Text = "Installer exited ($exitCode) - reopening POS..."
+      } else {
+        $statusLbl.Text = "Starting Zivoxtech POS v$Version..."
+      }
+      $newPos = Get-Process -Name "Zivoxtech POS" -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $OldPid }
+      if (-not $newPos -and -not $script:relaunchTriggered) {
+        $script:relaunchTriggered = $true
+        & $relaunchPos
+      }
+    }
+  } elseif ($script:stage -eq "finishing") {
+    $newPos = Get-Process -Name "Zivoxtech POS" -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $OldPid }
+    $script:pct = [Math]::Min(99, $script:pct + 2)
+    if ($newPos -or $script:pct -ge 99) {
+      $script:completing = $true
+      $bar.Value = 100
+      $pctLbl.Text = "100%"
+      $statusLbl.Text = "Update complete! Launching Zivoxtech POS..."
+      $form.Refresh()
+      Start-Sleep -Milliseconds 900
       $timer.Stop()
       $form.Close()
       return
     }
-  } else {
-    $script:pct = [Math]::Min(35, $script:pct + 1)
-    $statusLbl.Text = "Waiting for Windows installer (approve UAC if prompted)..."
+  } elseif ($script:stage -eq "watching_external") {
+    $newPos = Get-Process -Name "Zivoxtech POS" -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $OldPid }
+    if ($newPos) {
+      $script:completing = $true
+      $bar.Value = 100
+      $pctLbl.Text = "100%"
+      $statusLbl.Text = "Update complete! Launching Zivoxtech POS..."
+      $form.Refresh()
+      Start-Sleep -Milliseconds 900
+      $timer.Stop()
+      $form.Close()
+      return
+    }
+    $script:pct = [Math]::Min(90, $script:pct + 1)
+    $statusLbl.Text = "Installing Zivoxtech POS v$Version..."
   }
 
   if ($script:ticks -gt 450) {
@@ -402,15 +455,19 @@ Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue
       '-STA',
       '-File', scriptPath,
       '-Version', String(targetVersion || ''),
-      '-OldPid', String(process.pid)
+      '-OldPid', String(process.pid),
+      '-InstallerPath', String(installerExePath || ''),
+      '-InstallDir', String(installDir || '')
     ], {
       detached: true,
       stdio: 'ignore',
       windowsHide: true
     });
     child.unref();
+    return true;
   } catch (err) {
     console.warn('[Updater] Progress window launch failed:', err.message);
+    return false;
   }
 }
 
@@ -421,6 +478,7 @@ function setupUpdater() {
 
   const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
   let downloadedUpdateVersion = null;
+  let downloadedInstallerPath = null;
   let currentUpdateStatus = { state: 'idle', version: app.getVersion() };
 
   // Verify whether a previously triggered update actually applied
@@ -501,10 +559,12 @@ function setupUpdater() {
   autoUpdater.on('update-downloaded', (info) => {
     if (!info?.version || info.version === app.getVersion()) {
       downloadedUpdateVersion = null;
+      downloadedInstallerPath = null;
       sendStatus({ state: 'up-to-date', version: app.getVersion() });
       return;
     }
     downloadedUpdateVersion = info.version;
+    downloadedInstallerPath = info?.downloadedFile || autoUpdater.installerPath || null;
     sendStatus({ state: 'downloaded', version: info.version });
   });
   autoUpdater.on('error', (err) => {
@@ -593,21 +653,31 @@ function setupUpdater() {
         step: 'Launching live installation progress window and restarting POS...'
       });
 
-      launchExternalInstallProgressWindow(downloadedUpdateVersion);
+      const resolvedInstaller = (downloadedInstallerPath && fs.existsSync(downloadedInstallerPath))
+        ? downloadedInstallerPath
+        : (autoUpdater.installerPath && fs.existsSync(autoUpdater.installerPath) ? autoUpdater.installerPath : '');
+      const installDir = path.dirname(app.getPath('exe'));
+      const launchedExternal = launchExternalInstallProgressWindow(
+        downloadedUpdateVersion,
+        resolvedInstaller,
+        installDir
+      );
 
-      // Keep mainWindow open until quitAndInstall() itself exits Electron cleanly
-      // so window-all-closed never aborts installer spawning.
       setTimeout(() => {
         try {
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.removeAllListeners('close');
           }
-          autoUpdater.quitAndInstall(true, true);
+          if (launchedExternal && resolvedInstaller) {
+            app.exit(0);
+          } else {
+            autoUpdater.quitAndInstall(true, true);
+          }
         } catch (qErr) {
           try { if (fs.existsSync(pendingUpdatePath)) fs.unlinkSync(pendingUpdatePath); } catch (_) { }
           sendStatus({ state: 'error', stage: 'Installation Failed', error: formatUpdaterError(qErr) });
         }
-      }, 450);
+      }, 850);
 
       return { success: true };
     } catch (err) {
