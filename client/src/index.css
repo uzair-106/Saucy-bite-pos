@@ -3527,6 +3527,25 @@ tbody tr:hover td {
   line-height: 1.2;
 }
 
+/* Edited table "T" indicator badge (top-right corner of occupied table cards) */
+.table-edited-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #facc15;
+  color: #1e293b;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
 /* ===== TABLE MANAGEMENT MODAL ===== */
 .table-manage-modal {
   max-width: 540px;

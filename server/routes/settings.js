@@ -82,6 +82,9 @@ router.get('/:key', async (req, res) => {
       if (key === 'show_menu_images') {
         return res.json({ success: true, value: { enabled: true } });
       }
+      if (key === 'table_selection_settings') {
+        return res.json({ success: true, value: { enabled: true } });
+      }
       return res.json({ success: true, value: null });
     }
 
@@ -185,7 +188,11 @@ router.post('/:key', authenticateToken, (req, res, next) => {
       [key, JSON.stringify(value)]
     );
     if (!['desktop_sync_config', 'desktop_db_config'].includes(key)) {
-      try { require('../services/syncService').notifyDataMutation('system_settings'); } catch (_) { }
+      try {
+        const syncService = require('../services/syncService');
+        syncService.notifyDataMutation('system_settings');
+        syncService.emit('sync-pulled', { pulled: 1, tables: ['system_settings'], source: 'local-lan' });
+      } catch (_) { }
     }
     res.json({ success: true, key, value });
   } catch (err) {

@@ -4,7 +4,8 @@ import { useAuth } from '../contexts/AuthContext'
 import toast from 'react-hot-toast'
 import {
   Smartphone, ShoppingCart, Search, Plus, Minus, Trash2, Printer,
-  RefreshCw, LogOut, Clock, Wifi, WifiOff, CheckCircle2, UtensilsCrossed, X
+  RefreshCw, LogOut, Clock, Wifi, WifiOff, CheckCircle2, UtensilsCrossed, X,
+  ArrowLeft, Edit, Banknote, CreditCard, BookOpen
 } from 'lucide-react'
 import { BRAND_NAME, BRAND_CURRENCY as CURRENCY } from '../branding'
 
@@ -56,8 +57,25 @@ export default function MobilePOS() {
   const [search, setSearch] = useState('')
   const [showMenuImages, setShowMenuImages] = useState(true)
   const [tables, setTables] = useState([])
+  const [tableSelectionEnabled, setTableSelectionEnabled] = useState(() => {
+    try {
+      const saved = localStorage.getItem('table_selection_settings')
+      return saved ? JSON.parse(saved).enabled !== false : true
+    } catch {
+      return true
+    }
+  })
+  const [showTableSelection, setShowTableSelection] = useState(() => {
+    try {
+      const saved = localStorage.getItem('table_selection_settings')
+      return saved ? JSON.parse(saved).enabled !== false : true
+    } catch {
+      return true
+    }
+  })
   const [khataCustomers, setKhataCustomers] = useState([])
   const [cart, setCart] = useState([])
+  const [editingOrderId, setEditingOrderId] = useState(null)
   const [orderType, setOrderType] = useState('Dine-in')
   const [tableNumber, setTableNumber] = useState('')
   const [customerName, setCustomerName] = useState('')
@@ -66,9 +84,23 @@ export default function MobilePOS() {
   const [placingOrder, setPlacingOrder] = useState(false)
   const [sizeModalItem, setSizeModalItem] = useState(null)
 
-  // Live Orders
+  // Live Orders & Pay & Settle modal
   const [liveOrders, setLiveOrders] = useState([])
   const [connected, setConnected] = useState(true)
+  const [nowTick, setNowTick] = useState(Date.now())
+  const [settleTarget, setSettleTarget] = useState(null) // { mode: 'cart' } | { mode: 'order', order }
+  const [settleMethod, setSettleMethod] = useState('Cash')
+  const [settling, setSettling] = useState(false)
+
+  const getElapsedTimeString = (createdAt) => {
+    if (!createdAt) return '0m'
+    const diffMs = Math.max(0, nowTick - new Date(createdAt).getTime())
+    const mins = Math.floor(diffMs / 60000)
+    const hours = Math.floor(mins / 60)
+    const remMins = mins % 60
+    if (hours > 0) return `${hours}h ${remMins}m`
+    return `${mins}m`
+  }
 
   // Network Printer per device
   const [printerCfg, setPrinterCfg] = useState({
@@ -153,10 +185,11 @@ export default function MobilePOS() {
   const loadPosData = useCallback(async () => {
     if (!user || !deviceId) return
     try {
-      const [catRes, itemRes, tblRes, imgRes, ordRes, prnRes, khRes] = await Promise.all([
+      const [catRes, itemRes, tblRes, tblSelRes, imgRes, ordRes, prnRes, khRes] = await Promise.all([
         axios.get('/api/categories'),
         axios.get('/api/items'),
         axios.get('/api/settings/restaurant_tables').catch(() => null),
+        axios.get('/api/settings/table_selection_settings').catch(() => null),
         axios.get('/api/settings/show_menu_images').catch(() => null),
         axios.get('/api/orders', { params: { status: 'Hold', limit: 60 } }).catch(() => ({ data: [] })),
         axios.get('/api/mobile-access/device-printer').catch(() => null),
@@ -165,6 +198,15 @@ export default function MobilePOS() {
       setCategories(Array.isArray(catRes.data) ? catRes.data : [])
       setItems(Array.isArray(itemRes.data) ? itemRes.data.filter(i => i.status === 'Active') : [])
       if (Array.isArray(tblRes?.data?.value)) setTables(tblRes.data.value)
+      if (tblSelRes?.data?.value && typeof tblSelRes.data.value.enabled === 'boolean') {
+        const enabled = tblSelRes.data.value.enabled
+        setTableSelectionEnabled(enabled)
+        localStorage.setItem('table_selection_settings', JSON.stringify({ enabled }))
+        if (!enabled) {
+          setShowTableSelection(false)
+          setTableNumber('')
+        }
+      }
       if (typeof imgRes?.data?.value?.enabled === 'boolean') setShowMenuImages(imgRes.data.value.enabled)
       if (Array.isArray(ordRes?.data)) setLiveOrders(ordRes.data)
       if (prnRes?.data?.printerConfig) setPrinterCfg(prev => ({ ...prev, ...prnRes.data.printerConfig }))
@@ -201,6 +243,7 @@ export default function MobilePOS() {
     const hb = setInterval(() => {
       axios.post('/api/mobile-access/heartbeat').catch(() => {})
     }, 30000)
+    const tick = setInterval(() => setNowTick(Date.now()), 30000)
 
     const base = localStorage.getItem('saucy_lan_base_url') || window.location.origin
     const es = new EventSource(`${base}/api/sync/events`)
@@ -213,6 +256,7 @@ export default function MobilePOS() {
 
     return () => {
       clearInterval(hb)
+      clearInterval(tick)
       es.close()
     }
   }, [user, deviceId, deviceToken, loadPosData, tryRecoverLanHost])
@@ -223,6 +267,10 @@ export default function MobilePOS() {
     try {
       const res = await axios.post('/api/auth/login', loginForm)
       login(res.data.user, res.data.token)
+      setTab('menu')
+      if (orderType === 'Dine-in' && tableSelectionEnabled && !tableNumber) {
+        setShowTableSelection(true)
+      }
       toast.success(`Signed in as ${res.data.user.username} (${res.data.user.role})`)
     } catch (err) {
       toast.error(err?.response?.data?.error || 'Login failed')
@@ -300,10 +348,83 @@ export default function MobilePOS() {
     }
   }
 
+  const handleOrderTypeChange = (type) => {
+    setOrderType(type)
+    if (type === 'Dine-in') {
+      if (tableSelectionEnabled && !tableNumber) {
+        setShowTableSelection(true)
+      }
+    } else {
+      setShowTableSelection(false)
+      setTableNumber('')
+    }
+  }
+
+  const handleEditOrder = (order) => {
+    setEditingOrderId(order.id)
+    const loadedCart = (order.items || []).map((item, idx) => ({
+      key: `${item.item_id || item.item_name}_${idx}`,
+      id: item.item_id,
+      name: item.item_name,
+      price: parseFloat(item.unit_price),
+      qty: item.qty
+    }))
+    setCart(loadedCart)
+    setOrderType(order.order_type || 'Dine-in')
+    setTableNumber(tableSelectionEnabled ? (order.table_number || '') : '')
+    setCustomerName(order.customer_name || '')
+    setOrderNote(order.order_note || '')
+    setSelectedKhataId(order.khata_customer_id ? String(order.khata_customer_id) : '')
+    setShowTableSelection(false)
+    setTab('menu')
+  }
+
+  const handleTableSelect = (tbl) => {
+    const activeOrder = liveOrders.find(o => o.order_type === 'Dine-in' && o.table_number === tbl.name)
+    if (activeOrder) {
+      handleEditOrder(activeOrder)
+      toast.success(`Reopened ${tbl.name} (Order #${activeOrder.order_number || activeOrder.slip_number || activeOrder.id})`)
+    } else {
+      setEditingOrderId(null)
+      setCart([])
+      setOrderType('Dine-in')
+      setTableNumber(tbl.name)
+      setCustomerName('')
+      setOrderNote('')
+      setSelectedKhataId('')
+      setShowTableSelection(false)
+      setTab('menu')
+      toast.success(`Selected ${tbl.name}`)
+    }
+  }
+
+  const resetCartStateAfterSubmit = (submittedType) => {
+    setCart([])
+    setEditingOrderId(null)
+    setOrderNote('')
+    setTableNumber('')
+    setCustomerName('')
+    setSelectedKhataId('')
+    if (submittedType === 'Dine-in' && tableSelectionEnabled) {
+      setTab('menu')
+      setShowTableSelection(true)
+    } else {
+      setTab('orders')
+      setShowTableSelection(false)
+    }
+  }
+
   const handlePlaceOrder = async () => {
     if (cart.length === 0 || placingOrder) return
+    if (orderType === 'Dine-in' && tableSelectionEnabled && !tableNumber) {
+      toast.error('Please select a table first.')
+      setTab('menu')
+      setShowTableSelection(true)
+      return
+    }
     setPlacingOrder(true)
     try {
+      const submittedType = orderType
       const payload = {
         items: cart.map(c => ({ id: c.id, name: c.name, qty: c.qty, price: c.price })),
         subtotal: parseFloat(subtotal.toFixed(2)),
@@ -312,30 +433,109 @@ export default function MobilePOS() {
         grand_total: parseFloat(subtotal.toFixed(2)),
         payment_method: 'Hold',
         status: 'Hold',
-        order_type: orderType,
-        table_number: orderType === 'Dine-in' ? tableNumber : '',
+        order_type: submittedType,
+        table_number: (submittedType === 'Dine-in' && tableSelectionEnabled) ? tableNumber : '',
         customer_name: customerName,
         order_taker: user?.username || 'Mobile Staff',
         order_note: orderNote,
         khata_customer_id: selectedKhataId || null,
         client_order_id: generateUuid()
       }
-      const res = await axios.post('/api/orders', payload)
+      const res = editingOrderId
+        ? await axios.put(`/api/orders/${editingOrderId}`, payload)
+        : await axios.post('/api/orders', payload)
       if (res.data?.success) {
-        toast.success('Order placed successfully!')
+        toast.success(editingOrderId ? 'Table order updated!' : 'Order placed successfully!')
+        if (res.data.order) {
+          setLiveOrders(prev => {
+            const enriched = {
+              ...res.data.order,
+              items: Array.isArray(res.data.order.items) && res.data.order.items.length > 0
+                ? res.data.order.items
+                : cart.map(c => ({ item_id: c.id, item_name: c.name, qty: c.qty, unit_price: c.price }))
+            }
+            const idx = prev.findIndex(o => String(o.id) === String(enriched.id))
+            if (idx >= 0) {
+              const next = [...prev]
+              next[idx] = enriched
+              return next
+            }
+            return [enriched, ...prev]
+          })
+        }
         await printToConfiguredPrinters(res.data.order)
-        setCart([])
-        setOrderNote('')
-        setTableNumber('')
-        setCustomerName('')
-        setSelectedKhataId('')
-        setTab('orders')
+        resetCartStateAfterSubmit(submittedType)
         loadPosData()
       }
     } catch (err) {
       toast.error(err?.response?.data?.error || err?.message || 'Failed to place order')
     } finally {
       setPlacingOrder(false)
+    }
+  }
+
+  const handleConfirmPayAndSettle = async () => {
+    if (!settleTarget || settling) return
+    if (settleMethod === 'Khata') {
+      const custId = settleTarget.mode === 'order'
+        ? (selectedKhataId || settleTarget.order.khata_customer_id)
+        : selectedKhataId
+      if (!custId) {
+        toast.error('Please select a registered Khata customer first.')
+        return
+      }
+    }
+    setSettling(true)
+    try {
+      if (settleTarget.mode === 'order') {
+        const ord = settleTarget.order
+        await axios.patch(`/api/orders/${ord.id}/pay`, {
+          payment_method: settleMethod,
+          khata_customer_id: settleMethod === 'Khata' ? (selectedKhataId || ord.khata_customer_id) : null
+        })
+        toast.success('Order settled & table released!')
+        setLiveOrders(prev => prev.filter(o => String(o.id) !== String(ord.id)))
+        if (String(editingOrderId) === String(ord.id)) {
+          resetCartStateAfterSubmit(ord.order_type || orderType)
+        }
+        setSettleTarget(null)
+        loadPosData()
+      } else {
+        const submittedType = orderType
+        const payload = {
+          items: cart.map(c => ({ id: c.id, name: c.name, qty: c.qty, price: c.price })),
+          subtotal: parseFloat(subtotal.toFixed(2)),
+          tax: 0,
+          discount: 0,
+          grand_total: parseFloat(subtotal.toFixed(2)),
+          payment_method: settleMethod,
+          status: 'Completed',
+          order_type: submittedType,
+          table_number: (submittedType === 'Dine-in' && tableSelectionEnabled) ? tableNumber : '',
+          customer_name: customerName,
+          order_taker: user?.username || 'Mobile Staff',
+          order_note: orderNote,
+          khata_customer_id: settleMethod === 'Khata' ? (selectedKhataId || null) : null,
+          client_order_id: generateUuid()
+        }
+        const res = editingOrderId
+          ? await axios.put(`/api/orders/${editingOrderId}`, payload)
+          : await axios.post('/api/orders', payload)
+        if (res.data?.success) {
+          toast.success('Payment settled & order completed!')
+          if (res.data.order) {
+            setLiveOrders(prev => prev.filter(o => String(o.id) !== String(res.data.order.id)))
+            await printToConfiguredPrinters(res.data.order)
+          }
+          setSettleTarget(null)
+          resetCartStateAfterSubmit(submittedType)
+          loadPosData()
+        }
+      }
+    } catch (err) {
+      toast.error(err?.response?.data?.error || err?.message || 'Failed to settle order')
+    } finally {
+      setSettling(false)
     }
   }
 
@@ -477,69 +677,219 @@ export default function MobilePOS() {
       <div style={{ flex: 1, padding: 12 }}>
         {tab === 'menu' && (
           <>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-              <div style={{ position: 'relative', flex: 1 }}>
-                <Search size={15} style={{ position: 'absolute', left: 10, top: 10, color: '#64748b' }} />
-                <input
-                  type="text"
-                  className="form-control"
-                  placeholder="Search menu items..."
-                  value={search}
-                  onChange={e => setSearch(e.target.value)}
-                  style={{ paddingLeft: 32, fontSize: 13 }}
-                />
+            {/* Order Type & Back to Tables Bar */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                {orderType === 'Dine-in' && tableSelectionEnabled && !showTableSelection && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-secondary"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700 }}
+                    onClick={() => setShowTableSelection(true)}
+                  >
+                    <ArrowLeft size={13} /> Back to Tables{tableNumber ? ` (${tableNumber})` : ''}
+                  </button>
+                )}
+                {orderType === 'Dine-in' && tableSelectionEnabled && showTableSelection && tableNumber && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    style={{ fontWeight: 700 }}
+                    onClick={() => setShowTableSelection(false)}
+                  >
+                    Menu ({tableNumber}) →
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 4 }}>
+                {['Dine-in', 'Takeaway', 'Delivery'].map(t => (
+                  <button
+                    key={t}
+                    type="button"
+                    className={`btn btn-xs ${orderType === t ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => handleOrderTypeChange(t)}
+                  >
+                    {t}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 8, marginBottom: 10 }}>
-              {['All', ...categories.map(c => c.name)].map(cat => (
-                <button
-                  key={cat}
-                  type="button"
-                  className={`btn btn-xs ${activeCategory === cat ? 'btn-primary' : 'btn-secondary'}`}
-                  style={{ whiteSpace: 'nowrap' }}
-                  onClick={() => setActiveCategory(cat)}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))', gap: 10 }}>
-              {filteredItems.map(item => {
-                const opts = (item.size_options && item.size_options.length > 0)
-                  ? item.size_options.map(s => parseSizeOpt(s, item.price))
-                  : [{ name: 'Regular', price: parseFloat(item.price) || 0 }]
-                const displayPrice = Math.min(...opts.map(o => o.price))
-                return (
-                  <div
-                    key={item.id}
-                    onClick={() => opts.length > 1 ? setSizeModalItem({ ...item, opts }) : addToCart(item, opts[0])}
-                    style={{ background: '#fff', borderRadius: 10, padding: 10, border: '1px solid #e2e8f0', cursor: 'pointer', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 6 }}
-                  >
-                    {showMenuImages && item.image_url && (
-                      <img
-                        src={resolveProductImage(item.image_url)}
-                        alt={item.name}
-                        style={{ width: '100%', height: 85, objectFit: 'cover', borderRadius: 8 }}
-                        onError={e => { e.currentTarget.style.display = 'none' }}
-                      />
-                    )}
-                    <div style={{ fontWeight: 700, fontSize: 13, color: '#0f172a' }}>{item.name}</div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontWeight: 700, fontSize: 12.5, color: '#e31837' }}>{CURRENCY}{displayPrice.toFixed(0)}</span>
-                      <span style={{ background: '#e31837', color: '#fff', borderRadius: 6, width: 24, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700 }}>+</span>
-                    </div>
+            {showTableSelection && orderType === 'Dine-in' && tableSelectionEnabled ? (
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, fontSize: 12.5, fontWeight: 700, color: '#334155' }}>
+                  <span>Select Dine-In Table</span>
+                  <span>
+                    <span style={{ color: '#00b074' }}>● {tables.filter(tbl => !liveOrders.some(o => o.order_type === 'Dine-in' && o.table_number === tbl.name)).length} Free</span>
+                    {' | '}
+                    <span style={{ color: '#2563eb' }}>● {tables.filter(tbl => liveOrders.some(o => o.order_type === 'Dine-in' && o.table_number === tbl.name)).length} Booked</span>
+                  </span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(115px, 1fr))', gap: 10 }}>
+                  {[...tables]
+                    .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0))
+                    .map(tbl => {
+                      const activeOrder = liveOrders.find(o => o.order_type === 'Dine-in' && o.table_number === tbl.name)
+                      const isOccupied = !!activeOrder
+                      const isSelected = tableNumber === tbl.name
+                      return (
+                        <div
+                          key={tbl.id}
+                          onClick={() => handleTableSelect(tbl)}
+                          style={{
+                            position: 'relative',
+                            borderRadius: 12,
+                            padding: '14px 8px',
+                            cursor: 'pointer',
+                            textAlign: 'center',
+                            minHeight: 92,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            background: isOccupied ? '#2563eb' : '#00b074',
+                            color: '#fff',
+                            border: isSelected ? '2px solid #fff' : '2px solid transparent',
+                            boxShadow: isOccupied ? '0 3px 10px rgba(37,99,235,0.28)' : '0 3px 10px rgba(0,176,116,0.22)'
+                          }}
+                        >
+                          {isOccupied && activeOrder?.is_edited && (
+                            <span
+                              title="Order Edited"
+                              style={{
+                                position: 'absolute',
+                                top: 6,
+                                right: 6,
+                                width: 19,
+                                height: 19,
+                                borderRadius: '50%',
+                                background: '#facc15',
+                                color: '#1e293b',
+                                fontSize: 10.5,
+                                fontWeight: 800,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                lineHeight: 1
+                              }}
+                            >
+                              T
+                            </span>
+                          )}
+                          <div style={{ fontWeight: 700, fontSize: 14 }}>{tbl.name}</div>
+                          {isOccupied ? (
+                            <>
+                              <div style={{ background: 'rgba(255,255,255,0.22)', padding: '2px 8px', borderRadius: 6, fontSize: 10.5, fontWeight: 700, margin: '5px 0 3px' }}>
+                                Booked
+                              </div>
+                              <div style={{ fontSize: 11, fontWeight: 600, opacity: 0.95 }}>
+                                {getElapsedTimeString(activeOrder.created_at)}
+                              </div>
+                            </>
+                          ) : (
+                            <div style={{ fontSize: 11, fontWeight: 600, marginTop: 6 }}>Available</div>
+                          )}
+                        </div>
+                      )
+                    })}
+                </div>
+              </div>
+            ) : (
+              <>
+                <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+                  <div style={{ position: 'relative', flex: 1 }}>
+                    <Search size={15} style={{ position: 'absolute', left: 10, top: 10, color: '#64748b' }} />
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="Search menu items..."
+                      value={search}
+                      onChange={e => setSearch(e.target.value)}
+                      style={{ paddingLeft: 32, fontSize: 13 }}
+                    />
                   </div>
-                )
-              })}
-            </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 8, marginBottom: 10 }}>
+                  {['All', ...categories.map(c => c.name)].map(cat => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className={`btn btn-xs ${activeCategory === cat ? 'btn-primary' : 'btn-secondary'}`}
+                      style={{ whiteSpace: 'nowrap' }}
+                      onClick={() => setActiveCategory(cat)}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))', gap: 10 }}>
+                  {filteredItems.map(item => {
+                    const opts = (item.size_options && item.size_options.length > 0)
+                      ? item.size_options.map(s => parseSizeOpt(s, item.price))
+                      : [{ name: 'Regular', price: parseFloat(item.price) || 0 }]
+                    const displayPrice = Math.min(...opts.map(o => o.price))
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={() => opts.length > 1 ? setSizeModalItem({ ...item, opts }) : addToCart(item, opts[0])}
+                        style={{ background: '#fff', borderRadius: 10, padding: 10, border: '1px solid #e2e8f0', cursor: 'pointer', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 6 }}
+                      >
+                        {showMenuImages && item.image_url && (
+                          <img
+                            src={resolveProductImage(item.image_url)}
+                            alt={item.name}
+                            style={{ width: '100%', height: 85, objectFit: 'cover', borderRadius: 8 }}
+                            onError={e => { e.currentTarget.style.display = 'none' }}
+                          />
+                        )}
+                        <div style={{ fontWeight: 700, fontSize: 13, color: '#0f172a' }}>{item.name}</div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontWeight: 700, fontSize: 12.5, color: '#e31837' }}>{CURRENCY}{displayPrice.toFixed(0)}</span>
+                          <span style={{ background: '#e31837', color: '#fff', borderRadius: 6, width: 24, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700 }}>+</span>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </>
+            )}
           </>
         )}
 
         {tab === 'cart' && (
           <div style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Current Order ({cart.reduce((s, c) => s + c.qty, 0)} items)</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
+                {editingOrderId ? 'Editing Order' : 'Current Order'} ({cart.reduce((s, c) => s + c.qty, 0)} items)
+              </h3>
+              {editingOrderId && (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-secondary"
+                  onClick={() => resetCartStateAfterSubmit(orderType)}
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
+
+            {orderType === 'Dine-in' && tableSelectionEnabled && (
+              <div style={{ background: tableNumber ? '#eff6ff' : '#fef2f2', color: tableNumber ? '#1d4ed8' : '#b91c1c', padding: '8px 10px', borderRadius: 8, fontSize: 12.5, fontWeight: 700, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>{tableNumber ? `Dine-In • ${tableNumber}` : 'No table selected'}</span>
+                {!tableNumber && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    onClick={() => { setTab('menu'); setShowTableSelection(true) }}
+                  >
+                    Select Table
+                  </button>
+                )}
+              </div>
+            )}
+
             {cart.length === 0 ? (
               <p style={{ color: '#64748b', fontSize: 13 }}>Cart is empty. Add items from Menu.</p>
             ) : (
@@ -561,18 +911,11 @@ export default function MobilePOS() {
 
                 <div style={{ display: 'flex', gap: 6 }}>
                   {['Dine-in', 'Takeaway', 'Delivery'].map(t => (
-                    <button key={t} type="button" className={`btn btn-xs ${orderType === t ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setOrderType(t)}>
+                    <button key={t} type="button" className={`btn btn-xs ${orderType === t ? 'btn-primary' : 'btn-secondary'}`} onClick={() => handleOrderTypeChange(t)}>
                       {t}
                     </button>
                   ))}
                 </div>
-
-                {orderType === 'Dine-in' && (
-                  <select className="form-control" value={tableNumber} onChange={e => setTableNumber(e.target.value)} style={{ fontSize: 13 }}>
-                    <option value="">Select Table (Optional)</option>
-                    {tables.map(t => <option key={t.id} value={t.name}>{t.name}</option>)}
-                  </select>
-                )}
 
                 <input
                   type="text"
@@ -601,9 +944,29 @@ export default function MobilePOS() {
                   <span>Total:</span>
                   <span>{CURRENCY}{subtotal.toFixed(2)}</span>
                 </div>
-                <button type="button" className="btn btn-primary" disabled={placingOrder} onClick={handlePlaceOrder}>
-                  <CheckCircle2 size={16} /> {placingOrder ? 'Sending Order...' : 'Place Order to Live Orders'}
-                </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="btn btn-primary" style={{ flex: 1 }} disabled={placingOrder || settling} onClick={handlePlaceOrder}>
+                    <CheckCircle2 size={15} /> {placingOrder ? 'Saving...' : 'Place Order'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-success"
+                    style={{ flex: 1 }}
+                    disabled={placingOrder || settling}
+                    onClick={() => {
+                      if (orderType === 'Dine-in' && tableSelectionEnabled && !tableNumber) {
+                        toast.error('Please select a table first.')
+                        setTab('menu')
+                        setShowTableSelection(true)
+                        return
+                      }
+                      setSettleMethod(selectedKhataId ? 'Khata' : 'Cash')
+                      setSettleTarget({ mode: 'cart' })
+                    }}
+                  >
+                    <Banknote size={15} /> Pay & Settle
+                  </button>
+                </div>
               </>
             )}
           </div>
@@ -618,14 +981,38 @@ export default function MobilePOS() {
             {liveOrders.map(o => (
               <div key={o.id} style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #e2e8f0' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 13.5 }}>
-                  <span>#{o.order_number || o.slip_number || String(o.id).slice(0, 6)} • {o.order_type}</span>
+                  <span>
+                    #{o.order_number || o.slip_number || String(o.id).slice(0, 6)} • {o.order_type}
+                    {o.is_edited && <span style={{ marginLeft: 6, background: '#facc15', color: '#1e293b', borderRadius: 999, padding: '1px 6px', fontSize: 10, fontWeight: 800 }}>T</span>}
+                  </span>
                   <span className="badge badge-warning">{o.status}</span>
                 </div>
                 <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>
-                  {o.table_number ? `Table: ${o.table_number} • ` : ''}Total: <strong>{CURRENCY}{parseFloat(o.grand_total || 0).toFixed(0)}</strong>
+                  {tableSelectionEnabled && o.table_number ? `Table: ${o.table_number} • ` : ''}Total: <strong>{CURRENCY}{parseFloat(o.grand_total || 0).toFixed(0)}</strong>
                 </div>
                 <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
-                  Staff: {o.order_taker || '—'} • {new Date(o.created_at).toLocaleTimeString()}
+                  Staff: {o.order_taker || '—'} • {getElapsedTimeString(o.created_at)} ({new Date(o.created_at).toLocaleTimeString()})
+                </div>
+                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-secondary"
+                    style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
+                    onClick={() => handleEditOrder(o)}
+                  >
+                    <Edit size={12} /> Edit Order
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-success"
+                    style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
+                    onClick={() => {
+                      setSettleMethod(o.khata_customer_id ? 'Khata' : 'Cash')
+                      setSettleTarget({ mode: 'order', order: o })
+                    }}
+                  >
+                    <CheckCircle2 size={12} /> Pay & Settle
+                  </button>
                 </div>
               </div>
             ))}
@@ -707,6 +1094,52 @@ export default function MobilePOS() {
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pay & Settle Modal */}
+      {settleTarget && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 60, padding: 16 }}>
+          <div style={{ background: '#fff', borderRadius: 12, padding: 18, maxWidth: 360, width: '100%', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 15 }}>Pay & Settle Order</strong>
+              <button type="button" className="btn btn-xs btn-secondary" onClick={() => setSettleTarget(null)}><X size={14} /></button>
+            </div>
+            <div style={{ background: '#f8fafc', padding: 10, borderRadius: 8, fontSize: 13 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>Amount Due:</span>
+                <strong style={{ color: '#e31837' }}>
+                  {CURRENCY}{parseFloat(settleTarget.mode === 'order' ? settleTarget.order.grand_total : subtotal).toFixed(2)}
+                </strong>
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+              {[
+                { id: 'Cash', label: 'Cash', Icon: Banknote },
+                { id: 'Online', label: 'Online', Icon: CreditCard },
+                { id: 'Khata', label: 'Khata', Icon: BookOpen }
+              ].map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`btn btn-xs ${settleMethod === id ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 4, padding: '8px 4px' }}
+                  onClick={() => setSettleMethod(id)}
+                >
+                  <Icon size={13} /> {label}
+                </button>
+              ))}
+            </div>
+            {settleMethod === 'Khata' && (
+              <select className="form-control" value={selectedKhataId} onChange={e => setSelectedKhataId(e.target.value)} style={{ fontSize: 13 }}>
+                <option value="">Select Khata Customer...</option>
+                {khataCustomers.map(k => <option key={k.id} value={k.id}>{k.name}</option>)}
+              </select>
+            )}
+            <button type="button" className="btn btn-success" disabled={settling} onClick={handleConfirmPayAndSettle}>
+              <CheckCircle2 size={15} /> {settling ? 'Settling...' : 'Confirm Pay & Release Table'}
+            </button>
           </div>
         </div>
       )}

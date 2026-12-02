@@ -846,7 +846,7 @@ router.delete('/:id', authenticateToken, isAdmin, async (req, res) => {
 
 // PUT update order
 router.put('/:id', authenticateToken, async (req, res) => {
-  const { items, subtotal, tax, grand_total, payment_method, customer_name, customer_phone, customer_address, discount, client_order_id, order_type, table_number, order_taker, delivery_boy, order_note } = req.body;
+  const { items, subtotal, tax, grand_total, payment_method, customer_name, customer_phone, customer_address, discount, client_order_id, order_type, table_number, order_taker, delivery_boy, order_note, khata_customer_id, discount_details } = req.body;
   if (!items || !Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'Order items are required' });
 
   // Strict Discount & Order Amount Security Validation
@@ -871,17 +871,22 @@ router.put('/:id', authenticateToken, async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const existingOrderRes = await client.query('SELECT status, slip_number, created_at FROM orders WHERE id = $1 FOR UPDATE', [req.params.id]);
+    const existingOrderRes = await client.query('SELECT status, slip_number, created_at, khata_customer_id FROM orders WHERE id = $1 FOR UPDATE', [req.params.id]);
     if (existingOrderRes.rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Order not found' });
     }
     const existingOrder = existingOrderRes.rows[0];
 
-    // Determine status (Held orders becoming Complete should be finalized)
+    // Determine status: explicit 'Hold' always preserves held/booked table state;
+    // held orders become 'Completed' only when explicitly completed/settled.
+    const explicitStatus = req.body.status;
+    const wasHold = existingOrder.status === 'Hold';
     let status = existingOrder.status;
     let slipNumber = existingOrder.slip_number;
-    if (status === 'Hold' && (req.body.status === 'Completed' || (payment_method && payment_method !== 'Hold'))) {
+    if (explicitStatus === 'Hold') {
+      status = 'Hold';
+    } else if (wasHold && (explicitStatus === 'Completed' || (!explicitStatus && payment_method && payment_method !== 'Hold'))) {
       status = 'Completed';
       if (!slipNumber) {
         let enableSlip = true;
@@ -935,16 +940,21 @@ router.put('/:id', authenticateToken, async (req, res) => {
       }
     }
 
-    // Update main order
+    const parsedKhataId = khata_customer_id ? parseInt(khata_customer_id, 10) : null;
+    const serializedDiscountDetails = discount_details ? JSON.stringify(discount_details) : null;
+
+    // Update main order (preserves original created_at booking time and marks is_edited = TRUE)
     await client.query(
       `UPDATE orders SET subtotal = $1, tax = $2, grand_total = $3, status = $4, 
            customer_name = $5, customer_phone = $6, customer_address = $7, discount = $8, client_order_id = $9,
            order_type = $10, table_number = $11, order_taker = $12, delivery_boy = $13,
            order_note = $14,
            is_edited = TRUE, slip_number = COALESCE(slip_number, $16),
+           khata_customer_id = COALESCE($17, khata_customer_id),
+           discount_details = COALESCE($18, discount_details),
            updated_at = NOW()
        WHERE id = $15`,
-      [subtotal, tax, grand_total, status, customer_name || null, customer_phone || null, customer_address || null, discount || 0, client_order_id || null, order_type || 'Delivery / Takeaway', table_number || null, order_taker || null, delivery_boy || null, order_note || null, req.params.id, slipNumber]
+      [subtotal, tax, grand_total, status, customer_name || null, customer_phone || null, customer_address || null, discount || 0, client_order_id || null, order_type || 'Delivery / Takeaway', table_number || null, order_taker || null, delivery_boy || null, order_note || null, req.params.id, slipNumber, parsedKhataId, serializedDiscountDetails]
     );
 
     // Replace order items: Delete existing and insert new
@@ -967,8 +977,29 @@ router.put('/:id', authenticateToken, async (req, res) => {
       `UPDATE transactions 
        SET payment_method = $1, amount = $2, updated_at = NOW()
        WHERE order_id = $3`,
-      [payment_method || 'Cash', grand_total, req.params.id]
+      [payment_method || (status === 'Hold' ? 'Hold' : 'Cash'), grand_total, req.params.id]
     );
+
+    // If a held order transitions to Completed with Khata, debit customer ledger
+    const targetCustId = parsedKhataId || existingOrder.khata_customer_id;
+    if (wasHold && status === 'Completed' && payment_method === 'Khata' && targetCustId) {
+      const custLock = await client.query('SELECT * FROM khata_customers WHERE id = $1 FOR UPDATE', [targetCustId]);
+      if (custLock.rows.length > 0) {
+        const cust = custLock.rows[0];
+        const finalAmt = parseFloat(grand_total) || 0;
+        const newBalance = (parseFloat(cust.balance) || 0) + finalAmt;
+        const newCredit = (parseFloat(cust.total_credit) || 0) + finalAmt;
+        await client.query(
+          'UPDATE khata_customers SET balance = $1, total_credit = $2, updated_at = NOW() WHERE id = $3',
+          [newBalance, newCredit, targetCustId]
+        );
+        await client.query(
+          `INSERT INTO khata_transactions (id, customer_id, order_id, type, amount, balance_after, payment_method, notes, recorded_by, updated_at)
+           VALUES ($1, $2, $3, 'Credit', $4, $5, 'Khata', $6, $7, NOW())`,
+          [crypto.randomUUID(), targetCustId, req.params.id, finalAmt, newBalance, `Order #${slipNumber || req.params.id}`, req.user?.username || 'Staff']
+        );
+      }
+    }
 
     // Adjust stock if order is Completed
     if (status === 'Completed') {

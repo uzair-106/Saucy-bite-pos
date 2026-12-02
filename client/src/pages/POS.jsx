@@ -533,6 +533,9 @@ export default function POS() {
       if (sRes?.data?.value && typeof sRes.data.value.enabled === 'boolean') {
         setTableSelectionEnabled(sRes.data.value.enabled);
         localStorage.setItem('table_selection_settings', JSON.stringify(sRes.data.value));
+        if (!sRes.data.value.enabled) {
+          setShowTableSelection(false);
+        }
       }
       if (imgRes?.data?.value && typeof imgRes.data.value.enabled === 'boolean') {
         setShowMenuImages(imgRes.data.value.enabled);
@@ -644,24 +647,33 @@ export default function POS() {
 
   useEffect(() => {
     loadHeldOrders()
-    const interval = setInterval(loadHeldOrders, 30000)
+    const interval = setInterval(loadHeldOrders, 10000)
 
     let es = null
-    if (typeof window !== 'undefined' && window.electronAPI?.isElectron) {
-      const base = window.electronAPI.backendUrl || 'http://127.0.0.1:5000'
-      try {
-        es = new EventSource(`${base}/api/sync/events`)
-        es.addEventListener('sync-pulled', () => {
-          loadHeldOrders()
-        })
-      } catch (_) { }
-    }
+    const isElectron = typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron)
+    const base = isElectron
+      ? (window.electronAPI.backendUrl || 'http://127.0.0.1:5000')
+      : (axios.defaults.baseURL || '')
+    try {
+      es = new EventSource(`${base}/api/sync/events`)
+      es.addEventListener('sync-pulled', (evt) => {
+        loadHeldOrders()
+        try {
+          const data = JSON.parse(evt.data || '{}')
+          if (!data.tables || data.tables.includes('system_settings')) {
+            fetchTableData()
+          }
+        } catch (_) {
+          fetchTableData()
+        }
+      })
+    } catch (_) { }
 
     return () => {
       clearInterval(interval)
       if (es) es.close()
     }
-  }, [loadHeldOrders])
+  }, [loadHeldOrders, fetchTableData])
 
   // Auto-open sections based on holdOrders is removed to prevent forced re-opening
 
@@ -726,6 +738,7 @@ export default function POS() {
       orderNote: order.order_note || ''
     })
     setPaymentMethod(order.status === 'Hold' ? 'Hold' : 'Cash')
+    setShowTableSelection(false)
     setIsCartOpen(true) // Open the cart/cart-slider
   }
 
@@ -1091,7 +1104,7 @@ export default function POS() {
               return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
             }),
         order_type: customerInfo.orderType,
-        table_number: customerInfo.tableNumber,
+        table_number: (customerInfo.orderType === 'Dine-in' && tableSelectionEnabled) ? customerInfo.tableNumber : '',
         order_taker: customerInfo.orderTaker,
         delivery_boy: customerInfo.deliveryBoy,
         order_note: customerInfo.orderNote,
@@ -1149,6 +1162,30 @@ export default function POS() {
       }
 
       // Cleanup
+      const submittedOrderType = customerInfo.orderType
+      const submittedOrder = res?.data?.order
+      if (submittedOrder) {
+        if (submittedOrder.status === 'Hold') {
+          setHoldOrders(prev => {
+            const enriched = {
+              ...submittedOrder,
+              items: Array.isArray(submittedOrder.items) && submittedOrder.items.length > 0
+                ? submittedOrder.items
+                : cart.map(c => ({ item_id: c.id, item_name: c.name, qty: c.qty, unit_price: c.price }))
+            }
+            const idx = prev.findIndex(o => String(o.id) === String(submittedOrder.id))
+            if (idx >= 0) {
+              const next = [...prev]
+              next[idx] = enriched
+              return next
+            }
+            return [enriched, ...prev]
+          })
+        } else {
+          setHoldOrders(prev => prev.filter(o => String(o.id) !== String(submittedOrder.id)))
+        }
+      }
+
       setCart([])
       setEditingOrderId(null)
       setIsCartOpen(false)
@@ -1162,8 +1199,13 @@ export default function POS() {
       setReceivedAmount('')
       setCustomerInfo({ name: '', phone: '', address: '', discount: '', orderType: 'Dine-in', tableNumber: '', orderTaker: user?.username || user?.name || '', deliveryBoy: '', orderNote: '' })
 
-      if (customerInfo.orderType === 'Takeaway') setIsTakeawayOpen(true)
-      if (customerInfo.orderType === 'Delivery') setIsDeliveryOpen(true)
+      if (submittedOrderType === 'Dine-in' && tableSelectionEnabled) {
+        setShowTableSelection(true)
+      } else {
+        setShowTableSelection(false)
+      }
+      if (submittedOrderType === 'Takeaway') setIsTakeawayOpen(true)
+      if (submittedOrderType === 'Delivery') setIsDeliveryOpen(true)
 
       // Instantly load new orders
       loadHeldOrders()
@@ -1665,7 +1707,7 @@ export default function POS() {
                   className="btn-back-arrow"
                   onClick={() => {
                     handleOrderTypeChange('Dine-in');
-                    setShowTableSelection(true);
+                    if (tableSelectionEnabled) setShowTableSelection(true);
                   }}
                   title="Back to Dine-In / Tables"
                 >
@@ -1681,7 +1723,7 @@ export default function POS() {
                     title="Return to Table Selection"
                   >
                     <ArrowLeft size={14} />
-                    <span>Tables {customerInfo.tableNumber ? `(${customerInfo.tableNumber})` : ''}</span>
+                    <span>Back to Tables {customerInfo.tableNumber ? `(${customerInfo.tableNumber})` : ''}</span>
                   </button>
                 )
               )}
@@ -1771,7 +1813,7 @@ export default function POS() {
               </div>
 
               {/* Mobile / Category Menu Button when viewing menu */}
-              {(!showTableSelection || customerInfo.orderType !== 'Dine-in') && (
+              {(!showTableSelection || customerInfo.orderType !== 'Dine-in' || !tableSelectionEnabled) && (
                 <div className="mobile-menu-wrapper" style={{ position: 'relative' }}>
                   <button
                     className="btn btn-secondary btn-icon"
@@ -1813,6 +1855,9 @@ export default function POS() {
                         onClick={() => handleTableSelect(tbl)}
                         title={isOccupied ? `Click to reopen active Order #${activeOrder.slip_number || activeOrder.id}` : `Click to select ${tbl.name}`}
                       >
+                        {isOccupied && activeOrder?.is_edited && (
+                          <span className="table-edited-badge" title="Order Edited">T</span>
+                        )}
                         <div className="table-card-title">{tbl.name}</div>
 
                         {isOccupied ? (
@@ -2577,25 +2622,27 @@ export default function POS() {
                               <input autoFocus className="form-control" placeholder="Customer Name" value={customerInfo.name} onChange={e => setCustomerInfo({ ...customerInfo, name: e.target.value })} style={{ padding: '6px 10px', fontSize: 13 }} />
                             )}
                           </div>
-                          <div style={{ flex: 1 }}>
-                            <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Table Number</label>
-                            <div style={{ display: 'flex', gap: 6 }}>
-                              <input className="form-control" placeholder="e.g. Table 1" value={customerInfo.tableNumber} onChange={e => setCustomerInfo({ ...customerInfo, tableNumber: e.target.value })} style={{ padding: '6px 10px', fontSize: 13, flex: 1 }} />
-                              {tables && tables.length > 0 && (
-                                <select
-                                  className="form-control"
-                                  style={{ padding: '6px 6px', fontSize: 12, maxWidth: 110 }}
-                                  value={customerInfo.tableNumber}
-                                  onChange={e => setCustomerInfo({ ...customerInfo, tableNumber: e.target.value })}
-                                >
-                                  <option value="">Select</option>
-                                  {tables.map(t => (
-                                    <option key={t.id} value={t.name}>{t.name}</option>
-                                  ))}
-                                </select>
-                              )}
+                          {tableSelectionEnabled && (
+                            <div style={{ flex: 1 }}>
+                              <label style={{ display: 'block', fontSize: 12, marginBottom: 2, color: 'var(--text-secondary)' }}>Table Number</label>
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                <input className="form-control" placeholder="e.g. Table 1" value={customerInfo.tableNumber} onChange={e => setCustomerInfo({ ...customerInfo, tableNumber: e.target.value })} style={{ padding: '6px 10px', fontSize: 13, flex: 1 }} />
+                                {tables && tables.length > 0 && (
+                                  <select
+                                    className="form-control"
+                                    style={{ padding: '6px 6px', fontSize: 12, maxWidth: 110 }}
+                                    value={customerInfo.tableNumber}
+                                    onChange={e => setCustomerInfo({ ...customerInfo, tableNumber: e.target.value })}
+                                  >
+                                    <option value="">Select</option>
+                                    {tables.map(t => (
+                                      <option key={t.id} value={t.name}>{t.name}</option>
+                                    ))}
+                                  </select>
+                                )}
+                              </div>
                             </div>
-                          </div>
+                          )}
                         </div>
                         {/* Dine-in Row 2: Note/Comment */}
                         <div>
