@@ -15,7 +15,7 @@ const DEFAULT_PRINT_SLIP_SETTINGS = {
   opening_time: '11:00 AM - 01:00 AM',
   show_address_top: true,
   restaurant_address: 'Ahmad Town, Jaranwala Road, Khurrianwala',
-  
+
   // Bottom Section
   show_name_bottom: true,
   show_address_bottom: true,
@@ -84,7 +84,7 @@ router.get('/:key', async (req, res) => {
       }
       return res.json({ success: true, value: null });
     }
-    
+
     let val = result.rows[0].value;
     if (key === 'print_slip_settings') {
       val = { ...DEFAULT_PRINT_SLIP_SETTINGS, ...val };
@@ -123,7 +123,7 @@ router.post('/print/network', authenticateToken, async (req, res) => {
     const initCmd = Buffer.from([0x1b, 0x40]);
     // Cut paper command: GS V 0 (0x1D, 0x56, 0x00)
     const cutCmd = Buffer.from([0x1d, 0x56, 0x00]);
-    
+
     const content = Buffer.from(text || rawData || 'Test Print', 'utf-8');
     const fullBuffer = Buffer.concat([initCmd, content, Buffer.from('\n\n\n\n'), cutCmd]);
 
@@ -185,7 +185,7 @@ router.post('/:key', authenticateToken, (req, res, next) => {
       [key, JSON.stringify(value)]
     );
     if (!['desktop_sync_config', 'desktop_db_config'].includes(key)) {
-      try { require('../services/syncService').notifyDataMutation('system_settings'); } catch (_) {}
+      try { require('../services/syncService').notifyDataMutation('system_settings'); } catch (_) { }
     }
     res.json({ success: true, key, value });
   } catch (err) {
