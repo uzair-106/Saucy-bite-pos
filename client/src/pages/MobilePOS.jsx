@@ -8,6 +8,24 @@ import {
 } from 'lucide-react'
 import { BRAND_NAME, BRAND_CURRENCY as CURRENCY } from '../branding'
 
+const generateUuid = () => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16)
+    crypto.getRandomValues(bytes)
+    bytes[6] = (bytes[6] & 0x0f) | 0x40
+    bytes[8] = (bytes[8] & 0x3f) | 0x80
+    const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+    const r = (Math.random() * 16) | 0
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
+  })
+}
+
 const parseSizeOpt = (str, defaultPrice) => {
   const numDefault = parseFloat(defaultPrice) || 0
   if (typeof str !== 'string') return { name: 'Regular', price: numDefault }
@@ -300,7 +318,7 @@ export default function MobilePOS() {
         order_taker: user?.username || 'Mobile Staff',
         order_note: orderNote,
         khata_customer_id: selectedKhataId || null,
-        client_order_id: crypto.randomUUID()
+        client_order_id: generateUuid()
       }
       const res = await axios.post('/api/orders', payload)
       if (res.data?.success) {
@@ -315,7 +333,7 @@ export default function MobilePOS() {
         loadPosData()
       }
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Failed to place order')
+      toast.error(err?.response?.data?.error || err?.message || 'Failed to place order')
     } finally {
       setPlacingOrder(false)
     }

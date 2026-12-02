@@ -27,10 +27,13 @@ if ($exists -ne "1") {
   & $psql -U postgres -h 127.0.0.1 -c "CREATE DATABASE $DbName;"
 }
 
-# 3. Apply schema.sql and migrations idempotently
+# 3. Apply schema.sql only if database has no tables yet (prevents wiping existing data on re-install)
+$existingUsersTable = & $psql -U postgres -h 127.0.0.1 -d $DbName -tAc "SELECT to_regclass('public.users')"
 $schemaFile = Join-Path $SchemaDir "schema.sql"
-if (Test-Path $schemaFile) {
+if ((-not $existingUsersTable -or $existingUsersTable.Trim() -eq "") -and (Test-Path $schemaFile)) {
   & $psql -U postgres -h 127.0.0.1 -d $DbName -f $schemaFile
+} else {
+  Write-Output "Existing schema detected in $DbName - preserving existing data."
 }
 
 $migDir = Join-Path $SchemaDir "migrations"

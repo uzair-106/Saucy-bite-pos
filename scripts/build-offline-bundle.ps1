@@ -83,8 +83,19 @@ if ((Test-Path $ServerNodeModulesSrc) -and -not (Test-Path (Join-Path $ServerNod
 
 # Ensure app-update.yml exists for electron-updater GitHub Releases
 $AppUpdateYml = Join-Path $AppFilesDir "resources\app-update.yml"
-if (-not (Test-Path $AppUpdateYml)) {
-  Set-Content -Path $AppUpdateYml -Value "provider: github`nowner: uzair-106`nrepo: Saucy-bite-pos`nupdaterCacheDirName: saucy-bite-pos-updater" -Encoding UTF8
+Set-Content -Path $AppUpdateYml -Value "provider: github`nowner: uzair-106`nrepo: Saucy-bite-pos`nreleaseType: release`nupdaterCacheDirName: pizza-shop-root-updater" -Encoding UTF8
+
+# Ensure elevate.exe exists in resources if cached locally by electron-builder
+$ElevateCandidates = @(
+  (Join-Path $env:LOCALAPPDATA "electron-builder\Cache\nsis\nsis-3.0.4.1\elevate.exe"),
+  (Join-Path $env:LOCALAPPDATA "electron-builder\Cache\nsis\nsis-resources-3.4.1\elevate.exe"),
+  (Join-Path $RootDir "node_modules\app-builder-bin\win\x64\elevate.exe")
+)
+foreach ($el in $ElevateCandidates) {
+  if (Test-Path $el) {
+    Copy-Item -Path $el -Destination (Join-Path $AppFilesDir "resources\elevate.exe") -Force
+    break
+  }
 }
 
 # 5. Populate /configuration (.env seed + template + manual helper)
@@ -114,7 +125,7 @@ $ConfigureEnvPs1 = @'
 param(
   [string]$LocalUrl = "",
   [string]$NeonUrl = "",
-  [string]$TargetEnv = "C:\Program Files\Saucy Bite POS\resources\app.asar.unpacked\server\.env"
+  [string]$TargetEnv = "C:\Program Files\Zivoxtech POS\resources\app.asar.unpacked\server\.env"
 )
 
 if (-not (Test-Path $TargetEnv)) {
@@ -151,7 +162,7 @@ Set-Content -Path (Join-Path $ConfigDir "configure-env.ps1") -Value $ConfigureEn
 $InstallBat = @'
 @echo off
 setlocal EnableDelayedExpansion
-title Saucy Bite POS ^& ERP - Offline Installer
+title Zivoxtech POS ^& ERP - Offline Installer
 
 :: Check Administrator privileges and auto-elevate if needed
 net session >nul 2>&1
@@ -166,7 +177,7 @@ if "%BUNDLE_DIR:~-1%"=="\" set "BUNDLE_DIR=%BUNDLE_DIR:~0,-1%"
 set "PREREQ_DIR=%BUNDLE_DIR%\prerequisites"
 set "APP_FILES=%BUNDLE_DIR%\app-files"
 set "CONFIG_DIR=%BUNDLE_DIR%\configuration"
-set "TARGET_DIR=%ProgramFiles%\Saucy Bite POS"
+set "TARGET_DIR=%ProgramFiles%\Zivoxtech POS"
 set "TARGET_SERVER_DIR=%TARGET_DIR%\resources\app.asar.unpacked\server"
 set "TARGET_ENV=%TARGET_SERVER_DIR%\.env"
 
@@ -242,9 +253,12 @@ set "PG_BIN=%ProgramFiles%\PostgreSQL\16\bin"
 :pg_found
 echo Using PostgreSQL at: %PG_BIN%
 
-:: Step 2: Install Saucy Bite POS app files
+:: Step 2: Install Zivoxtech POS app files
 echo.
-echo [2/4] Installing Saucy Bite POS to "%TARGET_DIR%"...
+echo [2/4] Installing Zivoxtech POS to "%TARGET_DIR%"...
+taskkill /F /IM "Zivoxtech POS.exe" /T >nul 2>&1
+taskkill /F /IM "Saucy Bite POS.exe" /T >nul 2>&1
+timeout /t 1 /nobreak >nul
 if not exist "%TARGET_DIR%" mkdir "%TARGET_DIR%"
 xcopy "%APP_FILES%\*" "%TARGET_DIR%\" /E /I /H /Y >nul
 if %errorlevel% neq 0 (
@@ -252,6 +266,12 @@ if %errorlevel% neq 0 (
     pause
     exit /b 1
 )
+
+:: Open Windows Firewall for Mobile Device Access (TCP 5000 + UDP 5353 mDNS)
+netsh advfirewall firewall delete rule name="Zivoxtech POS Mobile LAN" >nul 2>&1
+netsh advfirewall firewall add rule name="Zivoxtech POS Mobile LAN" dir=in action=allow protocol=TCP localport=5000 profile=any >nul 2>&1
+netsh advfirewall firewall delete rule name="Zivoxtech POS mDNS" >nul 2>&1
+netsh advfirewall firewall add rule name="Zivoxtech POS mDNS" dir=in action=allow protocol=UDP localport=5353 profile=any >nul 2>&1
 
 :: Step 3: Seed .env (preserving existing cloud DATABASE_URL / NEON_DATABASE_URL)
 echo.
@@ -272,19 +292,19 @@ if %errorlevel% neq 0 (
 :: Step 4: Create Desktop and Start Menu shortcuts
 echo.
 echo [4/4] Creating Desktop and Start Menu shortcuts...
-powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Saucy Bite POS.lnk'); $s.TargetPath='%TARGET_DIR%\Saucy Bite POS.exe'; $s.WorkingDirectory='%TARGET_DIR%'; $s.Save()"
-powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs')+'\Saucy Bite POS.lnk'); $s.TargetPath='%TARGET_DIR%\Saucy Bite POS.exe'; $s.WorkingDirectory='%TARGET_DIR%'; $s.Save()"
+powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Zivoxtech POS.lnk'); $s.TargetPath='%TARGET_DIR%\Zivoxtech POS.exe'; $s.WorkingDirectory='%TARGET_DIR%'; $s.Save()"
+powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs')+'\Zivoxtech POS.lnk'); $s.TargetPath='%TARGET_DIR%\Zivoxtech POS.exe'; $s.WorkingDirectory='%TARGET_DIR%'; $s.Save()"
 
 echo.
 echo ========================================================
 echo   Installation Complete!
-echo   App Installed : %TARGET_DIR%\Saucy Bite POS.exe
+echo   App Installed : %TARGET_DIR%\Zivoxtech POS.exe
 echo   Config (.env) : %TARGET_ENV%
-echo   Shortcut      : Desktop -> Saucy Bite POS
+echo   Shortcut      : Desktop -^> Zivoxtech POS
 echo ========================================================
 echo.
-echo Launching Saucy Bite POS...
-start "" "%TARGET_DIR%\Saucy Bite POS.exe"
+echo Launching Zivoxtech POS...
+start "" "%TARGET_DIR%\Zivoxtech POS.exe"
 timeout /t 3 /nobreak >nul
 '@
 Set-Content -Path (Join-Path $BundleDir "install.bat") -Value $InstallBat -Encoding ASCII
@@ -297,7 +317,7 @@ if (Test-Path $StandaloneCertBat) {
 # 7. Create README.txt
 $ReadmeTxt = @'
 ================================================================
-  SAUCY BITE POS & ERP - OFFLINE DESKTOP INSTALLATION GUIDE
+  ZIVOXTECH POS & ERP - OFFLINE DESKTOP INSTALLATION GUIDE
 ================================================================
 
 FOLDER STRUCTURE:
@@ -311,26 +331,27 @@ STEP-BY-STEP INSTALLATION ON A TARGET WINDOWS PC:
   1. Extract (Unzip) POS-ERP-Offline-Bundle.zip to a folder (e.g. Desktop).
   2. Right-click "install-pos.bat" and choose "Run as administrator".
      - Installs/verifies Local PostgreSQL (port 5432, password: postgres).
-     - Creates database "saucy_bite" and applies schema + migrations.
-     - Copies app files to "C:\Program Files\Saucy Bite POS".
+     - Creates database "saucy_bite" and applies schema + migrations (preserves existing data).
+     - Copies app files to "C:\Program Files\Zivoxtech POS".
+     - Opens Windows Firewall TCP 5000 / UDP 5353 for Mobile LAN Access.
      - Writes LOCAL_DATABASE_URL into .env while preserving your existing
        online DATABASE_URL / NEON_DATABASE_URL as the cloud sync target.
-     - Creates a "Saucy Bite POS" shortcut on the Desktop.
-  3. Double-click "Saucy Bite POS" on your Desktop to launch the app.
+     - Creates a "Zivoxtech POS" shortcut on the Desktop.
+  3. Double-click "Zivoxtech POS" on your Desktop to launch the app.
 
 MANUALLY EDITING LOCAL_DATABASE_URL:
   Option A (Inside App - Recommended):
-    Open Saucy Bite POS -> Settings -> Developer tab.
+    Open Zivoxtech POS -> Settings -> Developer tab.
     Update "Local PostgreSQL URL" or "Neon Cloud URL", test, and save.
 
   Option B (Directly in .env):
     Edit as Administrator:
-      C:\Program Files\Saucy Bite POS\resources\app.asar.unpacked\server\.env
+      C:\Program Files\Zivoxtech POS\resources\app.asar.unpacked\server\.env
     Or run PowerShell as Administrator:
       .\configuration\configure-env.ps1 -LocalUrl "postgres://postgres:YOURPASS@127.0.0.1:5432/saucy_bite"
 
 NOTE ON WINDOWS 11 SMART APP CONTROL:
-  If Windows Smart App Control blocks "Saucy Bite POS.exe" because it is not
+  If Windows Smart App Control blocks "Zivoxtech POS.exe" because it is not
   yet signed with a commercial Authenticode Code Signing Certificate, either:
   - Sign the executable with a trusted Code Signing Certificate, OR
   - On a dedicated shop PC, review Windows Security -> App & browser control ->
@@ -341,13 +362,20 @@ Set-Content -Path (Join-Path $BundleDir "README.txt") -Value $ReadmeTxt -Encodin
 
 # 8. Compress into POS-ERP-Offline-Bundle.zip
 Write-Host "[4/5] Compressing bundle to $ZipPath..." -ForegroundColor Yellow
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::CreateFromDirectory(
-  $BundleDir,
-  $ZipPath,
-  [System.IO.Compression.CompressionLevel]::Optimal,
-  $true
-)
+if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
+$SevenZa = Join-Path $RootDir "node_modules\7zip-bin\win\x64\7za.exe"
+if (Test-Path $SevenZa) {
+  & $SevenZa a -tzip -bd -y -mx=5 $ZipPath $BundleDir
+  if ($LASTEXITCODE -ne 0) { throw "7za.exe zip compression failed." }
+} else {
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [System.IO.Compression.ZipFile]::CreateFromDirectory(
+    $BundleDir,
+    $ZipPath,
+    [System.IO.Compression.CompressionLevel]::Fastest,
+    $true
+  )
+}
 
 Write-Host "[5/5] Done!" -ForegroundColor Green
 Get-Item $ZipPath | Select-Object Name, Length, FullName

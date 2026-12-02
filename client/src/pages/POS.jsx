@@ -1084,7 +1084,12 @@ export default function POS() {
         customer_phone: customerInfo.phone,
         customer_address: customerInfo.address,
         discount: finalDiscount,
-        client_order_id: crypto.randomUUID(),
+        client_order_id: (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+          ? crypto.randomUUID()
+          : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+              const r = (Math.random() * 16) | 0
+              return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
+            }),
         order_type: customerInfo.orderType,
         table_number: customerInfo.tableNumber,
         order_taker: customerInfo.orderTaker,
