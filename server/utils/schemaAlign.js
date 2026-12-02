@@ -121,13 +121,30 @@ async function ensureAlignedSchema(targetPool, label = 'DB') {
       )
     `);
 
-    // Check if orders.id is still integer -> migrate orders, order_items, transactions, order_item_usage, khata_transactions to UUID
-    const ordTypeRes = await client.query(
-      "SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'orders' AND column_name = 'id'"
-    );
-    const ordType = ordTypeRes.rows[0]?.data_type;
+    // Helper to inspect column type safely
+    const getColType = async (tableName, colName) => {
+      const res = await client.query(
+        `SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2`,
+        [tableName, colName]
+      );
+      return res.rows[0]?.data_type || null;
+    };
 
-    if (ordType && ordType !== 'uuid') {
+    const ordType = await getColType('orders', 'id');
+    const oiIdType = await getColType('order_items', 'id');
+    const oiOrdType = await getColType('order_items', 'order_id');
+    const txIdType = await getColType('transactions', 'id');
+    const txOrdType = await getColType('transactions', 'order_id');
+    const oiuIdType = await getColType('order_item_usage', 'id');
+    const oiuOiType = await getColType('order_item_usage', 'order_item_id');
+    const ktIdType = await getColType('khata_transactions', 'id');
+    const ktOrdType = await getColType('khata_transactions', 'order_id');
+
+    const needsUuidMigration = [
+      ordType, oiIdType, oiOrdType, txIdType, txOrdType, oiuIdType, oiuOiType, ktIdType, ktOrdType
+    ].some((t) => t && t !== 'uuid');
+
+    if (needsUuidMigration) {
       console.log(`🔄 [${label}] Migrating orders & child tables to conflict-free UUID primary keys...`);
 
       // Drop dependent foreign keys first
@@ -136,128 +153,168 @@ async function ensureAlignedSchema(targetPool, label = 'DB') {
       await client.query('ALTER TABLE khata_transactions DROP CONSTRAINT IF EXISTS khata_transactions_order_id_fkey');
       await client.query('ALTER TABLE order_item_usage DROP CONSTRAINT IF EXISTS order_item_usage_order_item_id_fkey');
 
-      // 1. Add UUID columns
-      await client.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS uuid_id UUID');
-      await client.query(`
-        UPDATE orders
-        SET uuid_id = COALESCE(
-          client_order_id,
-          ('00000000-0000-4000-8000-' || LPAD(id::text, 12, '0'))::uuid
-        )
-        WHERE uuid_id IS NULL
-      `);
+      // 1. Prepare UUID mapping columns only for non-UUID columns
+      if (ordType && ordType !== 'uuid') {
+        await client.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS uuid_id UUID');
+        await client.query(`
+          UPDATE orders
+          SET uuid_id = COALESCE(
+            client_order_id,
+            ('00000000-0000-4000-8000-' || LPAD(id::text, 12, '0'))::uuid
+          )
+          WHERE uuid_id IS NULL
+        `);
+      }
 
-      await client.query('ALTER TABLE order_items ADD COLUMN IF NOT EXISTS uuid_id UUID');
-      await client.query('ALTER TABLE order_items ADD COLUMN IF NOT EXISTS uuid_order_id UUID');
-      await client.query(`
-        UPDATE order_items oi
-        SET uuid_id = ('00000000-0000-4001-8000-' || LPAD(oi.id::text, 12, '0'))::uuid,
-            uuid_order_id = o.uuid_id
-        FROM orders o
-        WHERE oi.order_id = o.id
-      `);
-      await client.query(`
-        UPDATE order_items
-        SET uuid_id = ('00000000-0000-4001-8000-' || LPAD(id::text, 12, '0'))::uuid
-        WHERE uuid_id IS NULL
-      `);
+      if (oiIdType && oiIdType !== 'uuid') {
+        await client.query('ALTER TABLE order_items ADD COLUMN IF NOT EXISTS uuid_id UUID');
+        await client.query(`
+          UPDATE order_items
+          SET uuid_id = ('00000000-0000-4001-8000-' || LPAD(id::text, 12, '0'))::uuid
+          WHERE uuid_id IS NULL
+        `);
+      }
+      if (oiOrdType && oiOrdType !== 'uuid') {
+        await client.query('ALTER TABLE order_items ADD COLUMN IF NOT EXISTS uuid_order_id UUID');
+        if (ordType && ordType !== 'uuid') {
+          await client.query(`
+            UPDATE order_items oi
+            SET uuid_order_id = o.uuid_id
+            FROM orders o
+            WHERE oi.order_id = o.id AND oi.uuid_order_id IS NULL
+          `);
+        }
+      }
 
-      await client.query('ALTER TABLE transactions ADD COLUMN IF NOT EXISTS uuid_id UUID');
-      await client.query('ALTER TABLE transactions ADD COLUMN IF NOT EXISTS uuid_order_id UUID');
-      await client.query(`
-        UPDATE transactions t
-        SET uuid_id = ('00000000-0000-4002-8000-' || LPAD(t.id::text, 12, '0'))::uuid,
-            uuid_order_id = o.uuid_id
-        FROM orders o
-        WHERE t.order_id = o.id
-      `);
-      await client.query(`
-        UPDATE transactions
-        SET uuid_id = ('00000000-0000-4002-8000-' || LPAD(id::text, 12, '0'))::uuid
-        WHERE uuid_id IS NULL
-      `);
+      if (txIdType && txIdType !== 'uuid') {
+        await client.query('ALTER TABLE transactions ADD COLUMN IF NOT EXISTS uuid_id UUID');
+        await client.query(`
+          UPDATE transactions
+          SET uuid_id = ('00000000-0000-4002-8000-' || LPAD(id::text, 12, '0'))::uuid
+          WHERE uuid_id IS NULL
+        `);
+      }
+      if (txOrdType && txOrdType !== 'uuid') {
+        await client.query('ALTER TABLE transactions ADD COLUMN IF NOT EXISTS uuid_order_id UUID');
+        if (ordType && ordType !== 'uuid') {
+          await client.query(`
+            UPDATE transactions t
+            SET uuid_order_id = o.uuid_id
+            FROM orders o
+            WHERE t.order_id = o.id AND t.uuid_order_id IS NULL
+          `);
+        }
+      }
 
-      await client.query('ALTER TABLE order_item_usage ADD COLUMN IF NOT EXISTS uuid_id UUID');
-      await client.query('ALTER TABLE order_item_usage ADD COLUMN IF NOT EXISTS uuid_order_item_id UUID');
-      await client.query(`
-        UPDATE order_item_usage u
-        SET uuid_id = ('00000000-0000-4003-8000-' || LPAD(u.id::text, 12, '0'))::uuid,
-            uuid_order_item_id = oi.uuid_id
-        FROM order_items oi
-        WHERE u.order_item_id = oi.id
-      `);
-      await client.query(`
-        UPDATE order_item_usage
-        SET uuid_id = ('00000000-0000-4003-8000-' || LPAD(id::text, 12, '0'))::uuid
-        WHERE uuid_id IS NULL
-      `);
+      if (oiuIdType && oiuIdType !== 'uuid') {
+        await client.query('ALTER TABLE order_item_usage ADD COLUMN IF NOT EXISTS uuid_id UUID');
+        await client.query(`
+          UPDATE order_item_usage
+          SET uuid_id = ('00000000-0000-4003-8000-' || LPAD(id::text, 12, '0'))::uuid
+          WHERE uuid_id IS NULL
+        `);
+      }
+      if (oiuOiType && oiuOiType !== 'uuid') {
+        await client.query('ALTER TABLE order_item_usage ADD COLUMN IF NOT EXISTS uuid_order_item_id UUID');
+        if (oiIdType && oiIdType !== 'uuid') {
+          await client.query(`
+            UPDATE order_item_usage u
+            SET uuid_order_item_id = oi.uuid_id
+            FROM order_items oi
+            WHERE u.order_item_id = oi.id AND u.uuid_order_item_id IS NULL
+          `);
+        }
+      }
 
-      await client.query('ALTER TABLE khata_transactions ADD COLUMN IF NOT EXISTS uuid_id UUID');
-      await client.query('ALTER TABLE khata_transactions ADD COLUMN IF NOT EXISTS uuid_order_id UUID');
-      await client.query(`
-        UPDATE khata_transactions kt
-        SET uuid_id = ('00000000-0000-4004-8000-' || LPAD(kt.id::text, 12, '0'))::uuid,
-            uuid_order_id = o.uuid_id
-        FROM orders o
-        WHERE kt.order_id = o.id
-      `);
-      await client.query(`
-        UPDATE khata_transactions
-        SET uuid_id = ('00000000-0000-4004-8000-' || LPAD(id::text, 12, '0'))::uuid
-        WHERE uuid_id IS NULL
-      `);
+      if (ktIdType && ktIdType !== 'uuid') {
+        await client.query('ALTER TABLE khata_transactions ADD COLUMN IF NOT EXISTS uuid_id UUID');
+        await client.query(`
+          UPDATE khata_transactions
+          SET uuid_id = ('00000000-0000-4004-8000-' || LPAD(id::text, 12, '0'))::uuid
+          WHERE uuid_id IS NULL
+        `);
+      }
+      if (ktOrdType && ktOrdType !== 'uuid') {
+        await client.query('ALTER TABLE khata_transactions ADD COLUMN IF NOT EXISTS uuid_order_id UUID');
+        if (ordType && ordType !== 'uuid') {
+          await client.query(`
+            UPDATE khata_transactions kt
+            SET uuid_order_id = o.uuid_id
+            FROM orders o
+            WHERE kt.order_id = o.id AND kt.uuid_order_id IS NULL
+          `);
+        }
+      }
 
       // 2. Swap columns for orders
-      await client.query('ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_pkey CASCADE');
-      await client.query('ALTER TABLE orders DROP COLUMN id');
-      await client.query('ALTER TABLE orders RENAME COLUMN uuid_id TO id');
-      await client.query('ALTER TABLE orders ALTER COLUMN id SET NOT NULL');
-      await client.query('ALTER TABLE orders ALTER COLUMN id SET DEFAULT gen_random_uuid()');
-      await client.query('ALTER TABLE orders ADD PRIMARY KEY (id)');
+      if (ordType && ordType !== 'uuid') {
+        await client.query('ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_pkey CASCADE');
+        await client.query('ALTER TABLE orders DROP COLUMN id');
+        await client.query('ALTER TABLE orders RENAME COLUMN uuid_id TO id');
+        await client.query('ALTER TABLE orders ALTER COLUMN id SET NOT NULL');
+        await client.query('ALTER TABLE orders ALTER COLUMN id SET DEFAULT gen_random_uuid()');
+        await client.query('ALTER TABLE orders ADD PRIMARY KEY (id)');
+      }
 
       // 3. Swap columns for order_items
-      await client.query('ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_pkey CASCADE');
-      await client.query('ALTER TABLE order_items DROP COLUMN id');
-      await client.query('ALTER TABLE order_items RENAME COLUMN uuid_id TO id');
-      await client.query('ALTER TABLE order_items ALTER COLUMN id SET NOT NULL');
-      await client.query('ALTER TABLE order_items ALTER COLUMN id SET DEFAULT gen_random_uuid()');
-      await client.query('ALTER TABLE order_items ADD PRIMARY KEY (id)');
-      await client.query('ALTER TABLE order_items DROP COLUMN order_id');
-      await client.query('ALTER TABLE order_items RENAME COLUMN uuid_order_id TO order_id');
-      await client.query('ALTER TABLE order_items ADD CONSTRAINT order_items_order_id_fkey FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE');
+      if (oiIdType && oiIdType !== 'uuid') {
+        await client.query('ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_pkey CASCADE');
+        await client.query('ALTER TABLE order_items DROP COLUMN id');
+        await client.query('ALTER TABLE order_items RENAME COLUMN uuid_id TO id');
+        await client.query('ALTER TABLE order_items ALTER COLUMN id SET NOT NULL');
+        await client.query('ALTER TABLE order_items ALTER COLUMN id SET DEFAULT gen_random_uuid()');
+        await client.query('ALTER TABLE order_items ADD PRIMARY KEY (id)');
+      }
+      if (oiOrdType && oiOrdType !== 'uuid') {
+        await client.query('ALTER TABLE order_items DROP COLUMN order_id');
+        await client.query('ALTER TABLE order_items RENAME COLUMN uuid_order_id TO order_id');
+      }
+      await client.query(`DO $$ BEGIN ALTER TABLE order_items ADD CONSTRAINT order_items_order_id_fkey FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE; EXCEPTION WHEN OTHERS THEN NULL; END $$;`);
 
       // 4. Swap columns for transactions
-      await client.query('ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_pkey CASCADE');
-      await client.query('ALTER TABLE transactions DROP COLUMN id');
-      await client.query('ALTER TABLE transactions RENAME COLUMN uuid_id TO id');
-      await client.query('ALTER TABLE transactions ALTER COLUMN id SET NOT NULL');
-      await client.query('ALTER TABLE transactions ALTER COLUMN id SET DEFAULT gen_random_uuid()');
-      await client.query('ALTER TABLE transactions ADD PRIMARY KEY (id)');
-      await client.query('ALTER TABLE transactions DROP COLUMN order_id');
-      await client.query('ALTER TABLE transactions RENAME COLUMN uuid_order_id TO order_id');
-      await client.query('ALTER TABLE transactions ADD CONSTRAINT transactions_order_id_fkey FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE');
+      if (txIdType && txIdType !== 'uuid') {
+        await client.query('ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_pkey CASCADE');
+        await client.query('ALTER TABLE transactions DROP COLUMN id');
+        await client.query('ALTER TABLE transactions RENAME COLUMN uuid_id TO id');
+        await client.query('ALTER TABLE transactions ALTER COLUMN id SET NOT NULL');
+        await client.query('ALTER TABLE transactions ALTER COLUMN id SET DEFAULT gen_random_uuid()');
+        await client.query('ALTER TABLE transactions ADD PRIMARY KEY (id)');
+      }
+      if (txOrdType && txOrdType !== 'uuid') {
+        await client.query('ALTER TABLE transactions DROP COLUMN order_id');
+        await client.query('ALTER TABLE transactions RENAME COLUMN uuid_order_id TO order_id');
+      }
+      await client.query(`DO $$ BEGIN ALTER TABLE transactions ADD CONSTRAINT transactions_order_id_fkey FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE; EXCEPTION WHEN OTHERS THEN NULL; END $$;`);
 
       // 5. Swap columns for order_item_usage
-      await client.query('ALTER TABLE order_item_usage DROP CONSTRAINT IF EXISTS order_item_usage_pkey CASCADE');
-      await client.query('ALTER TABLE order_item_usage DROP COLUMN id');
-      await client.query('ALTER TABLE order_item_usage RENAME COLUMN uuid_id TO id');
-      await client.query('ALTER TABLE order_item_usage ALTER COLUMN id SET NOT NULL');
-      await client.query('ALTER TABLE order_item_usage ALTER COLUMN id SET DEFAULT gen_random_uuid()');
-      await client.query('ALTER TABLE order_item_usage ADD PRIMARY KEY (id)');
-      await client.query('ALTER TABLE order_item_usage DROP COLUMN order_item_id');
-      await client.query('ALTER TABLE order_item_usage RENAME COLUMN uuid_order_item_id TO order_item_id');
-      await client.query('ALTER TABLE order_item_usage ADD CONSTRAINT order_item_usage_order_item_id_fkey FOREIGN KEY (order_item_id) REFERENCES order_items(id) ON DELETE CASCADE');
+      if (oiuIdType && oiuIdType !== 'uuid') {
+        await client.query('ALTER TABLE order_item_usage DROP CONSTRAINT IF EXISTS order_item_usage_pkey CASCADE');
+        await client.query('ALTER TABLE order_item_usage DROP COLUMN id');
+        await client.query('ALTER TABLE order_item_usage RENAME COLUMN uuid_id TO id');
+        await client.query('ALTER TABLE order_item_usage ALTER COLUMN id SET NOT NULL');
+        await client.query('ALTER TABLE order_item_usage ALTER COLUMN id SET DEFAULT gen_random_uuid()');
+        await client.query('ALTER TABLE order_item_usage ADD PRIMARY KEY (id)');
+      }
+      if (oiuOiType && oiuOiType !== 'uuid') {
+        await client.query('ALTER TABLE order_item_usage DROP COLUMN order_item_id');
+        await client.query('ALTER TABLE order_item_usage RENAME COLUMN uuid_order_item_id TO order_item_id');
+      }
+      await client.query(`DO $$ BEGIN ALTER TABLE order_item_usage ADD CONSTRAINT order_item_usage_order_item_id_fkey FOREIGN KEY (order_item_id) REFERENCES order_items(id) ON DELETE CASCADE; EXCEPTION WHEN OTHERS THEN NULL; END $$;`);
 
       // 6. Swap columns for khata_transactions
-      await client.query('ALTER TABLE khata_transactions DROP CONSTRAINT IF EXISTS khata_transactions_pkey CASCADE');
-      await client.query('ALTER TABLE khata_transactions DROP COLUMN id');
-      await client.query('ALTER TABLE khata_transactions RENAME COLUMN uuid_id TO id');
-      await client.query('ALTER TABLE khata_transactions ALTER COLUMN id SET NOT NULL');
-      await client.query('ALTER TABLE khata_transactions ALTER COLUMN id SET DEFAULT gen_random_uuid()');
-      await client.query('ALTER TABLE khata_transactions ADD PRIMARY KEY (id)');
-      await client.query('ALTER TABLE khata_transactions DROP COLUMN order_id');
-      await client.query('ALTER TABLE khata_transactions RENAME COLUMN uuid_order_id TO order_id');
-      await client.query('ALTER TABLE khata_transactions ADD CONSTRAINT khata_transactions_order_id_fkey FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL');
+      if (ktIdType && ktIdType !== 'uuid') {
+        await client.query('ALTER TABLE khata_transactions DROP CONSTRAINT IF EXISTS khata_transactions_pkey CASCADE');
+        await client.query('ALTER TABLE khata_transactions DROP COLUMN id');
+        await client.query('ALTER TABLE khata_transactions RENAME COLUMN uuid_id TO id');
+        await client.query('ALTER TABLE khata_transactions ALTER COLUMN id SET NOT NULL');
+        await client.query('ALTER TABLE khata_transactions ALTER COLUMN id SET DEFAULT gen_random_uuid()');
+        await client.query('ALTER TABLE khata_transactions ADD PRIMARY KEY (id)');
+      }
+      if (ktOrdType && ktOrdType !== 'uuid') {
+        await client.query('ALTER TABLE khata_transactions DROP COLUMN order_id');
+        await client.query('ALTER TABLE khata_transactions RENAME COLUMN uuid_order_id TO order_id');
+      }
+      await client.query(`DO $$ BEGIN ALTER TABLE khata_transactions ADD CONSTRAINT khata_transactions_order_id_fkey FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL; EXCEPTION WHEN OTHERS THEN NULL; END $$;`);
 
       console.log(`✅ [${label}] Migrated orders & child tables to UUID primary keys.`);
     }
@@ -281,7 +338,13 @@ async function ensureAlignedSchema(targetPool, label = 'DB') {
       await client.query(`
         DO $$ BEGIN
           IF to_regclass('public.${tbl}') IS NOT NULL THEN
-            ALTER TABLE ${tbl} ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+            IF NOT EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = '${tbl}' AND column_name = 'updated_at'
+            ) THEN
+              ALTER TABLE ${tbl} ADD COLUMN updated_at TIMESTAMPTZ DEFAULT '1970-01-01T00:00:00Z'::timestamptz;
+              ALTER TABLE ${tbl} ALTER COLUMN updated_at SET DEFAULT NOW();
+            END IF;
             ALTER TABLE ${tbl} ADD COLUMN IF NOT EXISTS synced_at TIMESTAMPTZ;
             ALTER TABLE ${tbl} ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN DEFAULT false;
           END IF;
